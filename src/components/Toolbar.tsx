@@ -18,6 +18,9 @@ interface Props {
   onExportProject: () => void;
   onLoadProject: () => void;
   onResetSession: () => void;
+  /** Today's puzzle, once the list has loaded. */
+  daily: { id: number; solved: boolean; open: boolean } | null;
+  onOpenDaily: () => void;
   onOpenPipeline: () => void;
   onOpenRenameQueue: () => void;
   onOpenStrings: () => void;
@@ -423,6 +426,22 @@ export function Toolbar(props: Props) {
         </div>
 
         <div className="menubar-actions-end">
+          <button
+            type="button"
+            onClick={() => {
+              props.onOpenDaily();
+              close();
+            }}
+            className="btn-ghost btn"
+            title={props.daily && !props.daily.solved && !props.daily.open ? 'Today’s puzzle is waiting' : 'Daily puzzles'}
+          >
+            {props.daily && (
+              <span className={props.daily.solved ? 'txt-matrix' : 'txt-amber'} aria-hidden>
+                {props.daily.solved ? '✓' : '●'}
+              </span>
+            )}
+            Daily{props.daily ? ` #${props.daily.id}` : ''}
+          </button>
           <button
             type="button"
             onClick={() => {

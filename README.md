@@ -56,7 +56,20 @@ A browser workbench for obfuscated JavaScript: pipeline passes, scope-aware rena
 
 **Side panels:** **Strings** scan, **annotations** tied to bindings (they survive renames and save with the project), and a **diff** view between raw input and current output.
 
-**Persistence:** Optional autosave to `localStorage`, session restore, and explicit **Open / Save project** for `.jsdecloak.json`.
+**Persistence:** Optional autosave in the browser (IndexedDB), session restore, and explicit **Open / Save project** for `.jsdecloak.json`.
+
+---
+
+## Daily puzzle
+
+Each day the workbench opens with a new obfuscated script that accepts exactly one key. Clean it up, work out what it checks, and enter the key above the editors to unlock the write-up and the original source.
+
+- **Everyone gets the same one**, and it changes at your local midnight. Mondays are easy, weekends are hard.
+- **Every past puzzle is in the archive** (the **Daily** button). `/#12` links straight to number 12.
+- **Your progress stays in your browser:** solved puzzles, tries, hints and streak in `localStorage`, and your renames and notes for each puzzle with the autosave.
+- **Your own files come first.** Paste or drop one and the puzzle steps aside. If you open a puzzle later, your file is kept and the archive has a way back to it.
+
+New puzzles are written by Claude and tested by [`daily-bot`](daily-bot/README.md) before they're published.
 
 ---
 
@@ -89,6 +102,7 @@ node --experimental-vm-modules scripts/smoke.mjs
 node scripts/test-webcrack.mjs
 node scripts/probe-engines.mjs
 node scripts/test-shims.mjs
+node scripts/smoke-daily.mjs
 ```
 
 `scripts/smoke-new.mjs` covers newer project/rename/annotation paths via TypeScript loaded with **jiti**; install `jiti` if you want to run that script.

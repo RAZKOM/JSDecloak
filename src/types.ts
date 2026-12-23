@@ -146,4 +146,6 @@ export interface ProjectFile {
   config: PipelineConfig;
   renames: RenameOp[];
   annotations: Annotation[];
+  /** Set while the input is one of the daily puzzles. */
+  puzzleId?: number | null;
 }

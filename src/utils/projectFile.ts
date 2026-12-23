@@ -20,6 +20,7 @@ export function buildProjectFile(args: {
   config: PipelineConfig;
   renames: RenameOp[];
   annotations: Annotation[];
+  puzzleId?: number | null;
 }): ProjectFile {
   return {
     kind: 'jsdecloak-project',
@@ -31,6 +32,7 @@ export function buildProjectFile(args: {
     config: args.config,
     renames: args.renames,
     annotations: args.annotations,
+    puzzleId: args.puzzleId ?? null,
   };
 }
 
@@ -49,5 +51,6 @@ export function normalizeProject(raw: ProjectFile): ProjectFile {
     config: raw.config,
     renames: Array.isArray(raw.renames) ? raw.renames : [],
     annotations: Array.isArray(raw.annotations) ? raw.annotations : [],
+    puzzleId: typeof raw.puzzleId === 'number' ? raw.puzzleId : null,
   };
 }

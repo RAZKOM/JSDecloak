@@ -1,0 +1,24 @@
+{
+  "name": "jsdecloak-daily-bot",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Writes, tests and publishes JSDecloak's daily puzzle.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test",
+    "deploy": "node deploy.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@babel/parser": "^7.29.3",
+    "@babel/traverse": "^7.29.0",
+    "javascript-obfuscator": "^5.12.2",
+    "webcrack": "2.16.0"
+  },
+  "overrides": {
+    "minimatch": "^11.0.22"
+  }
+}
