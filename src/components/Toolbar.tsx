@@ -18,7 +18,7 @@ interface Props {
   onExportProject: () => void;
   onLoadProject: () => void;
   onResetSession: () => void;
-  /** Today's puzzle, once the list has loaded. */
+  /** Today's puzzle, once the list has loaded. Null as a plain tool, so the button doesn't nag. */
   daily: { id: number; solved: boolean; open: boolean } | null;
   onOpenDaily: () => void;
   onOpenPipeline: () => void;
@@ -33,6 +33,8 @@ interface Props {
   onToggleHighlight: (v: boolean) => void;
   autosaveEnabled: boolean;
   onToggleAutosave: () => void;
+  openWithPuzzle: boolean;
+  onToggleOpenWithPuzzle: () => void;
   theme: AppTheme;
   onSetTheme: (t: AppTheme) => void;
 }
@@ -305,6 +307,20 @@ export function Toolbar(props: Props) {
               >
                 <span className="menu-check">{props.autosaveEnabled ? '✓' : ''}</span>
                 Autosave session
+              </button>
+              <button
+                type="button"
+                className="menu-item-check"
+                role="menuitemcheckbox"
+                aria-checked={props.openWithPuzzle}
+                title="Off: JSDecloak is just the tool and opens with an empty editor"
+                onClick={() => {
+                  props.onToggleOpenWithPuzzle();
+                  close();
+                }}
+              >
+                <span className="menu-check">{props.openWithPuzzle ? '✓' : ''}</span>
+                Open with daily puzzle
               </button>
               <div
                 className="menu-submenu-host"

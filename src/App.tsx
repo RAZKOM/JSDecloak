@@ -59,9 +59,11 @@ function withPuzzleId(proj: ProjectFile): ProjectFile {
   return match ? { ...proj, puzzleId: Number(match[1]) } : proj;
 }
 
+const PUZZLE_LINK = /^#(\d{1,6})$/;
+
 /** `#12` in the address opens puzzle 12. Used once, so a reload goes back to normal. */
 function takeLinkedPuzzleId(): number | null {
-  const match = /^#(\d{1,6})$/.exec(location.hash);
+  const match = PUZZLE_LINK.exec(location.hash);
   if (!match) return null;
   history.replaceState(null, '', location.pathname + location.search);
   return Number(match[1]);
@@ -311,6 +313,10 @@ export default function App() {
     return true;
   }, [appendLog, config, showProject]);
 
+  const showEmpty = useCallback(() => {
+    showProject(buildProjectFile({ fileName: null, input: '', output: '', config, renames: [], annotations: [] }), null);
+  }, [config, showProject]);
+
   const showSample = useCallback(() => {
     showProject(
       buildProjectFile({ fileName: SAMPLE_FILE_NAME, input: SAMPLE_OBFUSCATED, output: '', config: DEFAULT_CONFIG, renames: [], annotations: [] }),
@@ -318,9 +324,12 @@ export default function App() {
     );
   }, [showProject]);
 
-  // Decides what the page opens with, once the puzzle list has loaded or failed to.
+  // As a plain tool there's no reason to wait for the puzzle list, unless a link asks for a puzzle.
+  const readyToStart = daily.status !== 'loading' || !(settings.openWithPuzzle || PUZZLE_LINK.test(location.hash));
+
+  // Decides what the page opens with.
   useEffect(() => {
-    if (hydrated || daily.status === 'loading') return;
+    if (hydrated || !readyToStart) return;
     let cancelled = false;
 
     const start = async () => {
@@ -344,7 +353,8 @@ export default function App() {
         appendLog([{ ts: Date.now(), level: 'warn', source: 'daily', message: `there is no puzzle #${linked} yet` }]);
       }
 
-      if (saved && linkedId === null && shouldKeepSession(saved, daily.current?.id, daily.progress)) {
+      const next = settings.openWithPuzzle ? daily.current?.id : 'empty';
+      if (saved && linkedId === null && shouldKeepSession(saved, next, daily.progress)) {
         showProject(saved, savedPuzzle);
         appendLog([{
           ts: Date.now(),
@@ -358,7 +368,8 @@ export default function App() {
         await saveSession(saved, shelfKey(saved.puzzleId));
         if (saved.puzzleId == null) setShelvedFile(saved.fileName ?? 'pasted code');
       }
-      const id = linkedId ?? daily.current?.id;
+      const id = linkedId ?? next;
+      if (id === 'empty') return;
       if (id === undefined || !(await openPuzzle(id, { onlyIfEmpty: true }))) showSample();
     };
 
@@ -371,9 +382,9 @@ export default function App() {
         if (!cancelled) setHydrated(true);
       });
     return () => { cancelled = true; };
-    // Runs once per page load; `daily` is read as it was when the list arrived.
+    // Runs once per page load; `daily` and `settings` are read as they were at the start.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [daily.status, hydrated]);
+  }, [readyToStart, hydrated]);
 
   const sessionPayload = useMemo(
     () => buildProjectFile({
@@ -601,6 +612,30 @@ export default function App() {
     if (puzzle?.id !== id && (await shelveBench()) && (await openPuzzle(id))) setShowDaily(false);
   }
 
+  /** Puts the puzzle on the bench away for later, and leaves an empty editor. */
+  async function putPuzzleAway(): Promise<boolean> {
+    if (!puzzle) return true;
+    if (!(await shelveBench())) return false;
+    showEmpty();
+    return true;
+  }
+
+  /** Puzzles, or just the tool. Takes effect on the bench right away, and on every visit after. */
+  async function onToggleOpenWithPuzzle() {
+    const on = !settings.openWithPuzzle;
+    if (!on && !(await putPuzzleAway())) return;
+    setSettings((s) => ({ ...s, openWithPuzzle: on }));
+    appendLog([{
+      ts: Date.now(),
+      level: 'info',
+      source: 'daily',
+      message: on
+        ? 'JSDecloak opens with the daily puzzle again'
+        : 'puzzles are off · JSDecloak now opens with an empty editor · Settings › Open with daily puzzle brings them back',
+    }]);
+    if (on && input.trim() === '' && daily.current) await openPuzzle(daily.current.id);
+  }
+
   async function onRestoreFile() {
     const saved = await loadSession<ProjectFile>(shelfKey(null));
     if (!saved || !isProjectFile(saved)) return setShelvedFile(null);
@@ -789,10 +824,11 @@ export default function App() {
   async function onResetSession() {
     if (!confirm('Clear autosave and reset workbench? Unsaved annotations and renames will be lost.')) return;
     await clearSession().catch(() => undefined);
-    // A puzzle starts over; anything else makes way for today's. Solved puzzles and streaks are kept.
-    const id = puzzle?.id ?? daily.current?.id;
-    if (id !== undefined) await clearSession(shelfKey(id)).catch(() => undefined);
-    if (id === undefined || !(await openPuzzle(id, { fresh: true }))) showSample();
+    // A puzzle starts over; anything else makes way for what the page opens with. Solved puzzles and streaks are kept.
+    const id = puzzle?.id ?? (settings.openWithPuzzle ? daily.current?.id : 'empty');
+    if (typeof id === 'number') await clearSession(shelfKey(id)).catch(() => undefined);
+    if (id === 'empty') showEmpty();
+    else if (id === undefined || !(await openPuzzle(id, { fresh: true }))) showSample();
     setConfig(DEFAULT_CONFIG);
     appendLog([{ ts: Date.now(), level: 'info', source: 'session', message: 'reset · autosave cleared' }]);
   }
@@ -906,7 +942,7 @@ export default function App() {
         onExportProject={onExportProject}
         onLoadProject={() => projectInputRef.current?.click()}
         onResetSession={onResetSession}
-        daily={daily.current ? { id: daily.current.id, solved: currentProgress?.solvedAt != null, open: puzzle?.id === daily.current.id } : null}
+        daily={settings.openWithPuzzle && daily.current ? { id: daily.current.id, solved: currentProgress?.solvedAt != null, open: puzzle?.id === daily.current.id } : null}
         onOpenDaily={() => setShowDaily(true)}
         onOpenPipeline={() => setShowPipeline(true)}
         onOpenRenameQueue={() => setShowQueue(true)}
@@ -923,6 +959,8 @@ export default function App() {
         onToggleHighlight={setObfHighlight}
         autosaveEnabled={settings.autosaveEnabled}
         onToggleAutosave={() => setSettings((s) => ({ ...s, autosaveEnabled: !s.autosaveEnabled }))}
+        openWithPuzzle={settings.openWithPuzzle}
+        onToggleOpenWithPuzzle={() => void onToggleOpenWithPuzzle()}
         theme={settings.theme}
         onSetTheme={(t) => setSettings((s) => ({ ...s, theme: t }))}
       />
@@ -938,6 +976,8 @@ export default function App() {
           onHint={() => daily.revealHint(puzzle)}
           onOpenPanel={() => setShowDaily(true)}
           onOpenCurrent={() => daily.current && void onOpenPuzzle(daily.current.id)}
+          puzzlesOn={settings.openWithPuzzle}
+          onLeave={() => void (settings.openWithPuzzle ? onToggleOpenWithPuzzle() : putPuzzleAway())}
         />
       )}
 
@@ -996,7 +1036,16 @@ export default function App() {
                     title="input · obfuscated"
                     meta={`${input.length} chars · ${input.split('\n').length} lines`}
                   />
-                  <div className="flex-1 min-h-0">
+                  <div className="flex-1 min-h-0 relative">
+                    {hydrated && input === '' && (
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+                        <div className="text-center txt-bone-4">
+                          <div className="text-[40px] mb-4" style={{ fontFamily: 'var(--font-display)' }}>∅</div>
+                          <div className="text-[11px] uppercase tracking-[0.18em]">no input yet</div>
+                          <div className="text-[10px] mt-2">paste code here, drop a file, or use File › Load file…</div>
+                        </div>
+                      </div>
+                    )}
                     <CodeEditor
                       value={input}
                       onChange={setInput}

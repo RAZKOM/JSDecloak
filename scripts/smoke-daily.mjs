@@ -48,6 +48,9 @@ console.log('\n[3] what the page opens with');
   check('unfinished work on an older puzzle stays', shouldKeepSession(session(8, 2), 9, {}));
   check('a solved older puzzle makes way', !shouldKeepSession(session(8, 2), 9, { 8: { solvedAt: 1, tries: [], hints: 0 } }));
   check('no puzzle list, nothing to move on to', shouldKeepSession(session(8), undefined, {}));
+  check('as a plain tool, an untouched puzzle makes way for an empty editor', !shouldKeepSession(session(8), 'empty', {}));
+  check('as a plain tool, your own file and unfinished work still come back',
+    shouldKeepSession(session(null), 'empty', {}) && shouldKeepSession(session(8, 2), 'empty', {}));
 }
 
 console.log('\n[4] vault: sealed by the bot, opened by the site');

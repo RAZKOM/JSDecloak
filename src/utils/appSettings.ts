@@ -11,11 +11,14 @@ export const APP_THEMES: readonly { id: AppTheme; label: string }[] = [
 
 export interface AppSettings {
   autosaveEnabled: boolean;
+  /** Off: JSDecloak is just the tool, and opens with an empty editor instead of today's puzzle. */
+  openWithPuzzle: boolean;
   theme: AppTheme;
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   autosaveEnabled: true,
+  openWithPuzzle: true,
   theme: 'default',
 };
 
@@ -49,6 +52,7 @@ export function loadAppSettings(): AppSettings {
     const p = JSON.parse(raw) as Partial<AppSettings & { renameKey?: unknown }>;
     return {
       autosaveEnabled: typeof p.autosaveEnabled === 'boolean' ? p.autosaveEnabled : DEFAULT_APP_SETTINGS.autosaveEnabled,
+      openWithPuzzle: typeof p.openWithPuzzle === 'boolean' ? p.openWithPuzzle : DEFAULT_APP_SETTINGS.openWithPuzzle,
       theme: coerceTheme(p.theme),
     };
   } catch {

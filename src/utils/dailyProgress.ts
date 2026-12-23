@@ -113,15 +113,16 @@ export function shareText(row: PuzzleRow, p: PuzzleProgress, streak: number, ori
 }
 
 /**
- * Whether to reopen the autosaved session or move on to the current daily. Your own files always
- * come back, and so does a puzzle you've put renames or notes into and haven't solved.
+ * Whether to reopen the autosaved session or move on to what the page would open with: a puzzle's
+ * id, an empty editor, or undefined when the puzzle list didn't load. Your own files always come
+ * back, and so does a puzzle you've put renames or notes into and haven't solved.
  */
 export function shouldKeepSession(
   session: Pick<ProjectFile, 'puzzleId' | 'renames' | 'annotations'>,
-  currentId: number | undefined,
+  next: number | 'empty' | undefined,
   progress: DailyProgress,
 ): boolean {
-  if (session.puzzleId == null || currentId === undefined || session.puzzleId === currentId) return true;
+  if (session.puzzleId == null || next === undefined || session.puzzleId === next) return true;
   const hasWork = session.renames.length > 0 || session.annotations.length > 0;
   return hasWork && !progress[session.puzzleId]?.solvedAt;
 }

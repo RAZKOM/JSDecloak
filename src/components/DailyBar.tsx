@@ -13,10 +13,15 @@ interface Props {
   onHint: () => void;
   onOpenPanel: () => void;
   onOpenCurrent: () => void;
+  /** False when JSDecloak is set to be just the tool, and this puzzle was opened by hand. */
+  puzzlesOn: boolean;
+  onLeave: () => void;
 }
 
 /** The strip above the editors while a daily puzzle is on the bench. */
-export function DailyBar({ puzzle, progress, isCurrent, shareText, onTry, onHint, onOpenPanel, onOpenCurrent }: Props) {
+export function DailyBar({
+  puzzle, progress, isCurrent, shareText, onTry, onHint, onOpenPanel, onOpenCurrent, puzzlesOn, onLeave,
+}: Props) {
   const [guess, setGuess] = useState('');
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState<{ text: string; count: number } | null>(null);
@@ -98,6 +103,16 @@ export function DailyBar({ puzzle, progress, isCurrent, shareText, onTry, onHint
         {!isCurrent && (
           <button type="button" className="btn btn-ghost" onClick={onOpenCurrent}>today’s →</button>
         )}
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={onLeave}
+          title={puzzlesOn
+            ? 'Put the puzzle away and open with an empty editor from now on. Settings can bring puzzles back.'
+            : 'Put the puzzle away'}
+        >
+          {puzzlesOn ? 'use my own code' : 'close puzzle'}
+        </button>
       </div>
 
       {progress.hints > 0 && hintsOpen && !solved && (

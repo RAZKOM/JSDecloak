@@ -68,6 +68,7 @@ Each day the workbench opens with a new obfuscated script that accepts exactly o
 - **Every past puzzle is in the archive** (the **Daily** button). `/#12` links straight to number 12.
 - **Your progress stays in your browser:** solved puzzles, tries, hints and streak in `localStorage`, and your renames and notes for each puzzle with the autosave.
 - **Your own files come first.** Paste or drop one and the puzzle steps aside. If you open a puzzle later, your file is kept and the archive has a way back to it.
+- **Puzzles are optional.** **Use my own code** puts them away, and JSDecloak opens with an empty editor from then on. **Settings › Open with daily puzzle** brings them back.
 
 New puzzles are written by Claude and tested by [`daily-bot`](daily-bot/README.md) before they're published.
 
