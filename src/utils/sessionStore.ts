@@ -36,6 +36,19 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
+/**
+ * Rejects if `work` hasn't finished in time. Browsers can be slow to answer IndexedDB, and now and
+ * then never do. The work itself carries on, so a caller can still await it later.
+ */
+export function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      window.setTimeout(() => reject(new Error('browser storage is not responding')), ms);
+    }),
+  ]);
+}
+
 export async function saveSession(payload: unknown, key = CURRENT_KEY): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {

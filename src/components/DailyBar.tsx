@@ -1,16 +1,18 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type Ref } from 'react';
 import type { KeyResult } from '../hooks/useDaily';
 import type { Puzzle } from '../utils/dailyCatalog';
 import { resultLine, type PuzzleProgress } from '../utils/dailyProgress';
 import { ShareButton } from './ShareButton';
 
 interface Props {
+  ref?: Ref<HTMLElement>;
   puzzle: Puzzle;
   progress: PuzzleProgress;
   isCurrent: boolean;
   shareText: string;
   onTry: (key: string) => Promise<KeyResult>;
   onHint: () => void;
+  onExplain: () => void;
   onOpenPanel: () => void;
   onOpenCurrent: () => void;
   /** False when JSDecloak is set to be just the tool, and this puzzle was opened by hand. */
@@ -20,7 +22,7 @@ interface Props {
 
 /** The strip above the editors while a daily puzzle is on the bench. */
 export function DailyBar({
-  puzzle, progress, isCurrent, shareText, onTry, onHint, onOpenPanel, onOpenCurrent, puzzlesOn, onLeave,
+  ref, puzzle, progress, isCurrent, shareText, onTry, onHint, onExplain, onOpenPanel, onOpenCurrent, puzzlesOn, onLeave,
 }: Props) {
   const [guess, setGuess] = useState('');
   const [busy, setBusy] = useState(false);
@@ -48,7 +50,7 @@ export function DailyBar({
   }
 
   return (
-    <section className={`daily-bar ${solved ? 'solved' : ''}`} aria-label="Daily puzzle">
+    <section ref={ref} className={`daily-bar ${solved ? 'solved' : ''}`} aria-label="Daily puzzle">
       <div className="daily-bar-row">
         <button type="button" className="daily-bar-title" onClick={onOpenPanel} title="All puzzles">
           <span className={solved ? 'txt-matrix' : 'txt-amber'}>{isCurrent ? 'daily' : 'archive'} #{puzzle.id}</span>
@@ -67,6 +69,9 @@ export function DailyBar({
         ) : (
           <>
             <span className="daily-bar-blurb txt-bone-3" title={puzzle.blurb}>{puzzle.blurb}</span>
+            <button type="button" className="btn daily-explain" onClick={onExplain} title="What do I have to do?" aria-label="What do I have to do?">
+              ?
+            </button>
             <form className="daily-form" onSubmit={submit}>
               {reply && (
                 <span key={reply.count} className="daily-reply txt-rust" role="status">

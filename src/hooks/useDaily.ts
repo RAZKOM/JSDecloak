@@ -53,6 +53,10 @@ export function useDaily() {
     setProgress(updateProgress(id, (p) => (p.startedAt ? p : { ...p, startedAt: Date.now() })));
   }, []);
 
+  const markBriefed = useCallback((id: number) => {
+    setProgress(updateProgress(id, (p) => ({ ...p, briefed: true })));
+  }, []);
+
   const revealHint = useCallback((puzzle: Puzzle) => {
     setProgress(updateProgress(puzzle.id, (p) => ({
       ...p,
@@ -87,6 +91,7 @@ export function useDaily() {
     progress,
     stats,
     begin,
+    markBriefed,
     revealHint,
     tryKey,
   };

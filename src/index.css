@@ -833,6 +833,169 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
 .daily-level.medium { color: var(--color-amber); }
 .daily-level.hard { color: var(--color-rust); }
 
+/* Only shows if opening takes long enough to wonder about. */
+.daily-waiting {
+  animation: daily-waiting 200ms ease-out 900ms both;
+}
+@keyframes daily-waiting {
+  from { opacity: 0; }
+}
+.daily-explain {
+  padding: 6px 9px;
+  color: var(--color-amber);
+}
+
+/* Daily puzzle: what to do. Opens over everything once per puzzle, then shrinks into the strip.
+   Sized in em from one font size that follows the window, so it's as prominent on a big screen. */
+.daily-brief {
+  width: min(47em, 94vw);
+  font-size: clamp(13px, 9px + 0.36vw, 19px);
+  max-width: none;
+  max-height: 92vh;
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--color-bone-1);
+  background: var(--color-ink-1);
+  border: 1px solid var(--color-amber-dim);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+}
+.daily-brief::backdrop {
+  background-color: rgba(10, 9, 7, 0.74);
+  backdrop-filter: blur(3px);
+  transition: background-color 600ms ease, backdrop-filter 600ms ease;
+  animation: daily-dim 260ms ease-out;
+}
+[data-app-theme="light"] .daily-brief::backdrop {
+  background-color: rgba(9, 9, 11, 0.45);
+}
+.daily-brief.leaving::backdrop,
+[data-app-theme="light"] .daily-brief.leaving::backdrop {
+  background-color: transparent;
+  backdrop-filter: blur(0);
+}
+@keyframes daily-dim {
+  from { background-color: transparent; backdrop-filter: blur(0); }
+}
+.daily-brief.arriving {
+  animation: daily-brief-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes daily-brief-in {
+  from { opacity: 0; transform: translateY(18px) scale(0.97); }
+}
+.daily-brief.moving {
+  max-height: none;
+  margin: 0;
+  overflow: hidden;
+  border-color: var(--color-amber);
+}
+.daily-brief-body {
+  padding: 2em 2.1em 1.8em;
+  transition: opacity 160ms ease;
+}
+.daily-brief.moving .daily-brief-body {
+  opacity: 0;
+}
+.daily-brief-kicker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  font-size: 0.82em;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--color-bone-3);
+}
+.daily-brief-kicker .chip {
+  padding: 0.2em 0.7em;
+  font-size: 1em;
+}
+.daily-brief-title {
+  margin: 0.45em 0 0.2em;
+  font-size: 2.35em;
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--color-bone-0);
+}
+.daily-brief-blurb {
+  margin: 0;
+  line-height: 1.55;
+  color: var(--color-bone-2);
+}
+.daily-brief-goal {
+  margin: 1.35em 0;
+  padding: 0.8em 0.95em;
+  font-size: 1.28em;
+  line-height: 1.45;
+  color: var(--color-bone-0);
+  background: color-mix(in srgb, var(--color-amber) 10%, transparent);
+  border-left: 3px solid var(--color-amber);
+}
+.daily-brief-steps {
+  display: grid;
+  gap: 0.9em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.55;
+}
+.daily-brief-steps li {
+  display: flex;
+  gap: 0.95em;
+}
+.daily-brief-steps strong {
+  font-weight: 600;
+  color: var(--color-bone-0);
+}
+.daily-brief-number {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 1.7em;
+  height: 1.7em;
+  color: var(--color-amber);
+  border: 1px solid var(--color-amber-dim);
+}
+.daily-brief-run {
+  display: inline-grid;
+  place-items: center;
+  width: 1.45em;
+  height: 1.45em;
+  vertical-align: -0.32em;
+  color: var(--color-ink-0);
+  background: var(--color-amber);
+  border-radius: 2px;
+}
+.daily-brief-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.8em;
+  margin-top: 2em;
+}
+.daily-brief-actions .btn {
+  font-size: 0.85em;
+}
+.daily-brief-actions .daily-brief-start {
+  padding: 0.75em 2.1em;
+  font-size: 1.05em;
+}
+.daily-brief-stats {
+  margin-left: auto;
+  font-size: 0.85em;
+  color: var(--color-bone-3);
+}
+@media (max-width: 560px) {
+  .daily-brief-body { padding: 1.3em 1.2em; }
+  .daily-brief-title { font-size: 1.9em; }
+  .daily-brief-goal { margin: 1em 0; font-size: 1.15em; }
+  .daily-brief-actions { margin-top: 1.3em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .daily-brief.arriving,
+  .daily-brief::backdrop { animation: none; }
+}
+
 /* Daily puzzle: the archive */
 .daily-panel {
   width: min(940px, 94vw);

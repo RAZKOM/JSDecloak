@@ -15,11 +15,18 @@ export interface PuzzleProgress {
   key?: string;
   /** Solved while it was the current daily. Only these count towards a streak. */
   onDay?: boolean;
+  /** The brief that explains what to do has been shown. */
+  briefed?: boolean;
 }
 
 export type DailyProgress = Record<string, PuzzleProgress>;
 
 export const NO_PROGRESS: PuzzleProgress = { tries: [], hints: 0 };
+
+/** Someone who has already run, guessed or read about a puzzle doesn't need it explained again. */
+export function needsBrief(p: PuzzleProgress | undefined): boolean {
+  return !p?.briefed && !p?.startedAt && !p?.solvedAt;
+}
 
 export function loadProgress(): DailyProgress {
   try {

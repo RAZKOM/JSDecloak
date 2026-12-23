@@ -64,6 +64,8 @@ A browser workbench for obfuscated JavaScript: pipeline passes, scope-aware rena
 
 Each day the workbench opens with a new obfuscated script that accepts exactly one key. Clean it up, work out what it checks, and enter the key above the editors to unlock the write-up and the original source.
 
+The first time you see a puzzle, a short brief explains what to do, then shrinks into the bar above the editors. The **?** in the bar opens it again.
+
 - **Everyone gets the same one**, and it changes at your local midnight. Mondays are easy, weekends are hard.
 - **Every past puzzle is in the archive** (the **Daily** button). `/#12` links straight to number 12.
 - **Your progress stays in your browser:** solved puzzles, tries, hints and streak in `localStorage`, and your renames and notes for each puzzle with the autosave.

@@ -60,6 +60,15 @@ export function loadAppSettings(): AppSettings {
   }
 }
 
+/** Nothing has been saved in this browser yet. Ask before the first persistAppSettings, which changes the answer. */
+export function isFirstVisit(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEY) === null;
+  } catch {
+    return false;
+  }
+}
+
 export function persistAppSettings(next: AppSettings): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

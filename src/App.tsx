@@ -12,6 +12,7 @@ import { StringsPanel } from './components/StringsPanel';
 import { AnnotationsPanel } from './components/AnnotationsPanel';
 import { DiffPane } from './components/DiffPane';
 import { DailyBar } from './components/DailyBar';
+import { DailyBrief } from './components/DailyBrief';
 import { DailyPanel } from './components/DailyPanel';
 import { usePipeline } from './hooks/usePipeline';
 import { useAutosave } from './hooks/useAutosave';
@@ -31,10 +32,10 @@ import type { OutputBindingNotesBridgeRef } from './monaco/outputBindingNoteActi
 import { migrateAnnotationOnRename } from './utils/annotations';
 import { type RenameMapEntry } from './utils/rename';
 import { buildProjectFile, isProjectFile, normalizeProject } from './utils/projectFile';
-import { clearSession, loadSession, saveSession, shelfKey } from './utils/sessionStore';
+import { clearSession, loadSession, saveSession, shelfKey, within } from './utils/sessionStore';
 import { fetchPuzzle, holdsPuzzle, puzzleFileName, type Puzzle } from './utils/dailyCatalog';
-import { NO_PROGRESS, shareText, shouldKeepSession } from './utils/dailyProgress';
-import { loadAppSettings, persistAppSettings, type AppSettings } from './utils/appSettings';
+import { loadProgress, NO_PROGRESS, needsBrief, shareText, shouldKeepSession } from './utils/dailyProgress';
+import { isFirstVisit, loadAppSettings, persistAppSettings, type AppSettings } from './utils/appSettings';
 import { monacoThemeIdForAppTheme } from './monaco/jsdecloakMonacoThemes';
 import SAMPLE_OBFUSCATED from './defaultSampleInput.js?raw';
 
@@ -57,6 +58,18 @@ function withPuzzleId(proj: ProjectFile): ProjectFile {
   if (proj.fileName === SAMPLE_FILE_NAME && proj.input.includes('_0x20baa8')) return { ...proj, puzzleId: 0 };
   const match = /^daily-(\d+)\.js$/.exec(proj.fileName ?? '');
   return match ? { ...proj, puzzleId: Number(match[1]) } : proj;
+}
+
+/** How long to wait for browser storage before going on without it. */
+const STORAGE_PATIENCE_MS = 5_000;
+
+/** What was on the bench last time, and which puzzle that is, if it is one. */
+async function identifySession(raw: unknown): Promise<{ saved: ProjectFile | null; savedPuzzle: Puzzle | null }> {
+  if (!isProjectFile(raw) || raw.input.trim() === '') return { saved: null, savedPuzzle: null };
+  const saved = withPuzzleId(normalizeProject(raw));
+  const savedPuzzle = saved.puzzleId != null ? await fetchPuzzle(saved.puzzleId).catch(() => null) : null;
+  if (savedPuzzle && !holdsPuzzle(saved.input, savedPuzzle)) return { saved: { ...saved, puzzleId: null }, savedPuzzle: null };
+  return { saved, savedPuzzle };
 }
 
 const PUZZLE_LINK = /^#(\d{1,6})$/;
@@ -114,6 +127,9 @@ export default function App() {
   const [showStrings, setShowStrings] = useState(false);
   const [showAnnotations, setShowAnnotations] = useState(false);
   const [showDaily, setShowDaily] = useState(false);
+  /** The puzzle's explanation: shown on arrival, or opened again from the strip. */
+  const [brief, setBrief] = useState<'arrival' | 'strip' | null>(null);
+  const dailyStripRef = useRef<HTMLElement>(null);
   const [openedPuzzle, setOpenedPuzzle] = useState<Puzzle | null>(null);
   const [shelvedFile, setShelvedFile] = useState<string | null>(null);
   const [obfHighlight, setObfHighlight] = useState(true);
@@ -134,6 +150,10 @@ export default function App() {
     }
   }, [settings.theme]);
 
+  const [firstVisit] = useState(isFirstVisit);
+  /** The page has opened with something. */
+  const [started, setStarted] = useState(false);
+  /** Storage has answered, so autosave can't write over a session that was only slow to load. */
   const [hydrated, setHydrated] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -164,7 +184,7 @@ export default function App() {
   });
   const { run, renameBusy, execute, renameBatch } = usePipeline();
   const daily = useDaily();
-  const { begin: beginPuzzle } = daily;
+  const { begin: beginPuzzle, markBriefed } = daily;
   // Null again as soon as other code is pasted over the puzzle, and back if that is undone.
   const puzzle = useMemo(
     () => (openedPuzzle && holdsPuzzle(input, openedPuzzle) ? openedPuzzle : null),
@@ -285,6 +305,11 @@ export default function App() {
     });
   }, [clearOutputRenameUndoFrames, renameBatch]);
 
+  /** Explains the puzzle on the bench, the first time it's there. */
+  const briefIfNew = useCallback((id: number) => {
+    if (needsBrief(loadProgress()[id])) setBrief('arrival');
+  }, []);
+
   /**
    * Opens a puzzle where you left it, or untouched with `fresh`. False if it couldn't be loaded.
    * If something else reaches the bench first, that stays; `onlyIfEmpty` includes typed or pasted code.
@@ -298,12 +323,15 @@ export default function App() {
       appendLog([{ ts: Date.now(), level: 'err', source: 'daily', message: `couldn't load puzzle #${id}: ${e instanceof Error ? e.message : e}` }]);
       return false;
     }
-    const saved = !fresh && loadAppSettings().autosaveEnabled ? await loadSession<ProjectFile>(shelfKey(id)) : null;
+    const saved = !fresh && loadAppSettings().autosaveEnabled
+      ? await within(STORAGE_PATIENCE_MS, loadSession<ProjectFile>(shelfKey(id))).catch(() => null)
+      : null;
     if (epoch !== benchEpochRef.current || (onlyIfEmpty && inputTextRef.current !== '')) return true;
     const proj = saved && isProjectFile(saved)
       ? normalizeProject(saved)
       : buildProjectFile({ fileName: puzzleFileName(id), input: next.code, output: '', config, renames: [], annotations: [], puzzleId: id });
     showProject({ ...proj, config }, next);
+    briefIfNew(id);
     appendLog([{
       ts: Date.now(),
       level: 'info',
@@ -311,7 +339,7 @@ export default function App() {
       message: `#${id} ${next.title} · this script accepts exactly one key · clean it up, work out the key, and enter it above`,
     }]);
     return true;
-  }, [appendLog, config, showProject]);
+  }, [appendLog, briefIfNew, config, showProject]);
 
   const showEmpty = useCallback(() => {
     showProject(buildProjectFile({ fileName: null, input: '', output: '', config, renames: [], annotations: [] }), null);
@@ -329,20 +357,24 @@ export default function App() {
 
   // Decides what the page opens with.
   useEffect(() => {
-    if (hydrated || !readyToStart) return;
+    if (started || !readyToStart) return;
     let cancelled = false;
 
-    const start = async () => {
-      const autosave = loadAppSettings().autosaveEnabled;
-      const [raw, ownFile] = autosave
-        ? await Promise.all([loadSession<ProjectFile>(), loadSession<ProjectFile>(shelfKey(null))])
-        : [null, null];
-      let saved = raw && isProjectFile(raw) && raw.input.trim() !== '' ? withPuzzleId(normalizeProject(raw)) : null;
-      const savedPuzzle = saved?.puzzleId != null ? await fetchPuzzle(saved.puzzleId).catch(() => null) : null;
-      if (saved && savedPuzzle && !holdsPuzzle(saved.input, savedPuzzle)) saved = { ...saved, puzzleId: null };
-      // Someone who pasted or dropped a file while this was loading has already decided.
-      if (cancelled || inputTextRef.current !== '') return;
-      if (ownFile) setShelvedFile(ownFile.fileName ?? 'pasted code');
+    const shelve = async (session: ProjectFile) => {
+      await saveSession(session, shelfKey(session.puzzleId));
+      if (session.puzzleId == null) setShelvedFile(session.fileName ?? 'pasted code');
+    };
+
+    /** False if this run was cancelled before it changed anything. */
+    const start = async (): Promise<boolean> => {
+      const reading: Promise<[ProjectFile | null, ProjectFile | null]> = settings.autosaveEnabled
+        ? Promise.all([loadSession<ProjectFile>(), loadSession<ProjectFile>(shelfKey(null))])
+        : Promise.resolve([null, null]);
+      // A first visit has nothing saved, so there's nothing to wait for.
+      const stored = await within(firstVisit ? 0 : STORAGE_PATIENCE_MS, reading).catch(() => null);
+      const { saved, savedPuzzle } = await identifySession(stored?.[0]);
+      if (cancelled) return false;
+      if (stored?.[1]) setShelvedFile(stored[1].fileName ?? 'pasted code');
       if (daily.error) {
         appendLog([{ ts: Date.now(), level: 'warn', source: 'daily', message: `puzzles unavailable: ${daily.error}` }]);
       }
@@ -353,38 +385,53 @@ export default function App() {
         appendLog([{ ts: Date.now(), level: 'warn', source: 'daily', message: `there is no puzzle #${linked} yet` }]);
       }
 
+      // Someone who pasted or dropped a file while this was loading has already decided.
+      const benchTaken = inputTextRef.current !== '';
       const next = settings.openWithPuzzle ? daily.current?.id : 'empty';
-      if (saved && linkedId === null && shouldKeepSession(saved, next, daily.progress)) {
+      if (saved && !benchTaken && linkedId === null && shouldKeepSession(saved, next, daily.progress)) {
         showProject(saved, savedPuzzle);
+        if (savedPuzzle) briefIfNew(savedPuzzle.id);
         appendLog([{
           ts: Date.now(),
           level: 'ok',
           source: 'session',
           message: `restored autosaved session · ${saved.input.length} chars in · ${saved.renames.length} renames · ${saved.annotations.length} notes`,
         }]);
-        return;
+      } else {
+        if (saved) await shelve(saved);
+        const id = linkedId ?? next;
+        if (!benchTaken && id !== 'empty') {
+          const opened = id !== undefined && (await openPuzzle(id, { onlyIfEmpty: true, fresh: !stored }));
+          if (!opened) showSample();
+        }
       }
-      if (saved?.input) {
-        await saveSession(saved, shelfKey(saved.puzzleId));
-        if (saved.puzzleId == null) setShelvedFile(saved.fileName ?? 'pasted code');
-      }
-      const id = linkedId ?? next;
-      if (id === 'empty') return;
-      if (id === undefined || !(await openPuzzle(id, { onlyIfEmpty: true }))) showSample();
+      setStarted(true);
+
+      if (stored) return true;
+      const [late, lateFile] = await reading;
+      if (lateFile) setShelvedFile(lateFile.fileName ?? 'pasted code');
+      const { saved: found } = await identifySession(late);
+      if (!found) return true;
+      await shelve(found);
+      appendLog([{ ts: Date.now(), level: 'warn', source: 'session', message: 'your last session was slow to load, so it was set aside · Daily has a way back to it' }]);
+      return true;
     };
 
-    start()
-      .catch((e) => {
+    void start()
+      .catch((e: unknown) => {
         appendLog([{ ts: Date.now(), level: 'warn', source: 'session', message: `couldn't restore: ${e instanceof Error ? e.message : e}` }]);
-        if (!cancelled && inputTextRef.current === '') showSample();
+        if (inputTextRef.current === '') showSample();
+        return true;
       })
-      .finally(() => {
-        if (!cancelled) setHydrated(true);
+      .then((ran) => {
+        if (!ran) return;
+        setStarted(true);
+        setHydrated(true);
       });
     return () => { cancelled = true; };
     // Runs once per page load; `daily` and `settings` are read as they were at the start.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [readyToStart, hydrated]);
+  }, [readyToStart, started]);
 
   const sessionPayload = useMemo(
     () => buildProjectFile({
@@ -600,7 +647,7 @@ export default function App() {
     }
     if (!holdsOwnFile && !hasEdits && !output) return true;
     try {
-      await saveSession(sessionPayload, shelfKey(puzzle?.id));
+      await within(STORAGE_PATIENCE_MS, saveSession(sessionPayload, shelfKey(puzzle?.id)));
     } catch {
       return confirm('This browser couldn’t save what is on the workbench. Continue and lose it?');
     }
@@ -617,6 +664,8 @@ export default function App() {
     if (!puzzle) return true;
     if (!(await shelveBench())) return false;
     showEmpty();
+    // Ready to paste, once the brief has closed and handed focus back.
+    requestAnimationFrame(() => inputEditorRef.current?.focus());
     return true;
   }
 
@@ -658,11 +707,11 @@ export default function App() {
     };
   });
   useEffect(() => {
-    if (!hydrated) return;
+    if (!started) return;
     const onHash = () => openLinkedPuzzleRef.current();
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, [hydrated]);
+  }, [started]);
 
   async function onTryKey(target: Puzzle, guess: string) {
     const result = await daily.tryKey(target, guess);
@@ -968,12 +1017,14 @@ export default function App() {
       {puzzle && (
         <DailyBar
           key={puzzle.id}
+          ref={dailyStripRef}
           puzzle={puzzle}
           progress={puzzleProgress}
           isCurrent={puzzle.id === daily.current?.id}
           shareText={shareText(puzzle, puzzleProgress, daily.stats.streak, location.origin)}
           onTry={(guess) => onTryKey(puzzle, guess)}
           onHint={() => daily.revealHint(puzzle)}
+          onExplain={() => setBrief('strip')}
           onOpenPanel={() => setShowDaily(true)}
           onOpenCurrent={() => daily.current && void onOpenPuzzle(daily.current.id)}
           puzzlesOn={settings.openWithPuzzle}
@@ -1037,7 +1088,12 @@ export default function App() {
                     meta={`${input.length} chars · ${input.split('\n').length} lines`}
                   />
                   <div className="flex-1 min-h-0 relative">
-                    {hydrated && input === '' && (
+                    {!started && (
+                      <div className="daily-waiting absolute inset-0 flex items-center justify-center pointer-events-none z-10 txt-bone-4 text-[11px]">
+                        opening your last session…
+                      </div>
+                    )}
+                    {started && input === '' && (
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
                         <div className="text-center txt-bone-4">
                           <div className="text-[40px] mb-4" style={{ fontFamily: 'var(--font-display)' }}>∅</div>
@@ -1136,6 +1192,24 @@ export default function App() {
         </div>
       </div>
 
+      {puzzle && brief && (
+        <DailyBrief
+          key={`brief-${puzzle.id}`}
+          puzzle={puzzle}
+          isCurrent={puzzle.id === daily.current?.id}
+          stats={daily.stats}
+          stripRef={dailyStripRef}
+          fromStrip={brief === 'strip'}
+          onClose={() => {
+            setBrief(null);
+            markBriefed(puzzle.id);
+          }}
+          onUseOwnCode={settings.openWithPuzzle ? () => {
+            markBriefed(puzzle.id);
+            void onToggleOpenWithPuzzle();
+          } : null}
+        />
+      )}
       {showDaily && (
         <DailyPanel
           released={daily.released}
@@ -1144,7 +1218,11 @@ export default function App() {
           openId={puzzle?.id ?? null}
           error={daily.error}
           shelvedFile={shelvedFile}
-          onOpen={(id) => void onOpenPuzzle(id)}
+          onOpen={(id) => {
+            // The archive has just shown what this one is about.
+            markBriefed(id);
+            void onOpenPuzzle(id);
+          }}
           onRestoreFile={() => void onRestoreFile()}
           onClose={() => setShowDaily(false)}
         />

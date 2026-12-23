@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parse } from '@babel/parser';
 import { seal } from '../daily-bot/lib/puzzle.mjs';
 import { dayKey, holdsPuzzle, parseCatalog, releasedBy } from '../src/utils/dailyCatalog.ts';
-import { dailyStats, formatSolveTime, shareText, shouldKeepSession } from '../src/utils/dailyProgress.ts';
+import { dailyStats, formatSolveTime, needsBrief, shareText, shouldKeepSession } from '../src/utils/dailyProgress.ts';
 import { openVault } from '../src/utils/dailyVault.ts';
 
 let pass = 0, fail = 0;
@@ -51,6 +51,14 @@ console.log('\n[3] what the page opens with');
   check('as a plain tool, an untouched puzzle makes way for an empty editor', !shouldKeepSession(session(8), 'empty', {}));
   check('as a plain tool, your own file and unfinished work still come back',
     shouldKeepSession(session(null), 'empty', {}) && shouldKeepSession(session(8, 2), 'empty', {}));
+}
+
+console.log('\n[3b] who gets the explanation');
+{
+  const p = { tries: [], hints: 0 };
+  check('someone new to the puzzle', needsBrief(undefined) && needsBrief(p));
+  check('not once they have seen it, started it or solved it',
+    !needsBrief({ ...p, briefed: true }) && !needsBrief({ ...p, startedAt: 1 }) && !needsBrief({ ...p, solvedAt: 1 }));
 }
 
 console.log('\n[4] vault: sealed by the bot, opened by the site');
