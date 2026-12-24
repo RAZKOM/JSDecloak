@@ -9,10 +9,11 @@ interface Props {
   renames: RenameOp[];
   output: string;
   onClear: () => void;
+  onClearRenames: () => void;
   onRevealInOutput: (req: OutputRevealRequest) => void;
 }
 
-export function BottomDrawer({ ref, log, summary, renames, output, onClear, onRevealInOutput }: Props) {
+export function BottomDrawer({ ref, log, summary, renames, output, onClear, onClearRenames, onRevealInOutput }: Props) {
   const [open, setOpen] = useState(true);
   const onOpen = useCallback(() => setOpen(true), []);
   const [height, setHeight] = useState(280);
@@ -65,6 +66,7 @@ export function BottomDrawer({ ref, log, summary, renames, output, onClear, onRe
         onOpen={onOpen}
         onToggle={() => setOpen((o) => !o)}
         onClear={onClear}
+        onClearRenames={onClearRenames}
         onRevealInOutput={onRevealInOutput}
       />
     </div>

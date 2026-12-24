@@ -72,5 +72,19 @@ check('endless printing is cut off', type('for (let i = 0; i < 5000; i++) consol
 console.log('\n[4] what loading the output says is there');
 check('top-level names, once each', prepareReplInput('var a = 1; var a = 2; const { b, c: [d] } = {}; function e(x) { var y }; class F {}; (function () { var g })()').names.join(), 'a,b,d,e,F');
 
+console.log('\n[5] a script\'s own string decoder');
+{
+  const answers = [];
+  const context = vm.createContext({ postMessage: (message) => answers.push(message) });
+  vm.runInContext('globalThis.self = globalThis;', context);
+  vm.runInContext(readFileSync(new URL('../src/workers/decoder.worker.js', import.meta.url), 'utf8'), context);
+  context.onmessage({ data: { code: '(() => { const list = ["b", "a"]; list.push(list.shift()); return [list[0], list[1]]; })()' } });
+  context.onmessage({ data: { code: '(() => { throw new TypeError("no luck"); })()' } });
+  check('sends back the strings', answers[0].value.join(), 'a,b');
+  check('or what went wrong', answers[1].error, 'no luck');
+  const pipeline = readFileSync(new URL('../src/workers/pipeline.worker.ts', import.meta.url), 'utf8');
+  check('never runs in the pipeline worker', /\beval\b|new Function/.test(pipeline), false);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

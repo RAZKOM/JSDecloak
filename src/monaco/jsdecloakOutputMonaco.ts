@@ -10,7 +10,7 @@ export const OUTPUT_PANEL_URI_PATTERN = '**/jsdecloak-output/**';
 export interface OutputRenameBridge {
   appendLog: (entries: LogEntry[]) => void;
   setRenameOps: Dispatch<SetStateAction<RenameOp[]>>;
-  recordOutputRenameFrame?: (frame: { before: string; after: string; op: RenameOp }) => void;
+  recordOutputRenameFrame?: (frame: { before: string; after: string; ops: RenameOp[] }) => void;
   onRenamed?: (op: { from: string; to: string; scopePath?: string; codeAfterRename: string }) => void;
 }
 
@@ -36,14 +36,15 @@ export function registerOutputRenameProvider(
           return { edits: [], rejectReason: 'No identifier at cursor' };
         }
         const oldName = word.word;
-        if (!newName.trim() || newName === oldName) {
+        const to = newName.trim();
+        if (!to || to === oldName) {
           return { edits: [], rejectReason: 'Name unchanged' };
         }
 
         const code = model.getValue();
-        const result = renameBinding(code, oldName, newName, {
+        const result = renameBinding(code, oldName, to, {
           line: position.lineNumber,
-          column: position.column - 1,
+          column: word.startColumn - 1,
         });
         if (result.error) {
           return { edits: [], rejectReason: result.error };
@@ -52,15 +53,15 @@ export function registerOutputRenameProvider(
         const bridge = getBridge();
         const op: RenameOp = {
           from: oldName,
-          to: newName,
+          to,
           ts: Date.now(),
           ...(result.scopePath ? { scopePath: result.scopePath } : {}),
         };
         bridge.setRenameOps((prev) => [...prev, op]);
-        bridge.recordOutputRenameFrame?.({ before: code, after: result.code, op });
+        bridge.recordOutputRenameFrame?.({ before: code, after: result.code, ops: [op] });
         bridge.onRenamed?.({
           from: oldName,
-          to: newName,
+          to,
           codeAfterRename: result.code,
           ...(result.scopePath ? { scopePath: result.scopePath } : {}),
         });
@@ -69,7 +70,7 @@ export function registerOutputRenameProvider(
             ts: Date.now(),
             level: 'ok',
             source: 'rename',
-            message: `"${oldName}" → "${newName}" · ${result.renamed} references updated`,
+            message: `"${oldName}" → "${to}" · ${result.renamed} references updated`,
           },
         ]);
 

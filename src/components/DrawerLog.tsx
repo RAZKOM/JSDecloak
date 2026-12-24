@@ -19,6 +19,7 @@ interface Props {
   onOpen: () => void;
   onToggle: () => void;
   onClear: () => void;
+  onClearRenames: () => void;
   onRevealInOutput: (req: OutputRevealRequest) => void;
 }
 
@@ -29,7 +30,7 @@ function formatTime(ts: number) {
   return d.toTimeString().split(' ')[0] + '.' + String(d.getMilliseconds()).padStart(3, '0');
 }
 
-export function DrawerLog({ ref, open, log, summary, renames, output, onOpen, onToggle, onClear, onRevealInOutput }: Props) {
+export function DrawerLog({ ref, open, log, summary, renames, output, onOpen, onToggle, onClear, onClearRenames, onRevealInOutput }: Props) {
   const [tab, setTab] = useState<Tab>('log');
   const [filter, setFilter] = useState('');
   const session = useConsole();
@@ -97,7 +98,13 @@ export function DrawerLog({ ref, open, log, summary, renames, output, onOpen, on
                 className="py-0.5! text-[11px]! w-48"
               />
             )}
-            <button onClick={tab === 'console' ? session.clear : onClear} className="btn btn-ghost py-0.5!">clear</button>
+            <button
+              onClick={tab === 'console' ? session.clear : tab === 'renames' ? onClearRenames : onClear}
+              className="btn btn-ghost py-0.5!"
+              title={tab === 'renames' ? 'Forget these renames. The next run starts from the original names.' : undefined}
+            >
+              clear
+            </button>
           </div>
         )}
       </div>

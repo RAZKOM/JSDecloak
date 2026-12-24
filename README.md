@@ -32,7 +32,7 @@ A browser workbench for obfuscated JavaScript: pipeline passes, scope-aware rena
 1. Drop a `.js` / `.mjs` / `.cjs` / `.ts` file into the input pane, or paste code and set a filename hint for the parser.
 2. Open **pipeline** (or **⌘/Ctrl + Shift + P**) and pick which steps run and in what order: formatter, deobfuscation engine, then AST parse and indexing.
 3. **⌘/Ctrl + Enter** runs the pipeline in a Web Worker so the UI stays responsive.
-4. Use the **rename queue** or **F2** in the output editor to rename one binding at a time; references update together and respect shadowing (Babel `scope.rename`, not text search).
+4. Use the **rename queue** or **F2** in the output editor to rename one binding at a time; references update together and respect shadowing. A name that would clash with another or break the code is refused. Running the pipeline again keeps your renames.
 5. Export a **rename map** (JSON) for reuse on similar files, or save a **project** (`.jsdecloak.json`) that bundles input, renames, pipeline-ish settings, and annotations.
 
 ---
@@ -52,7 +52,7 @@ A browser workbench for obfuscated JavaScript: pipeline passes, scope-aware rena
 | **Wakaru** | Broad AST-level restoration; can be the most invasive. If it throws inside the worker, the run **falls back to Webcrack** (check the log). |
 | **None** | Skip automated deobfuscation: beautify and parse only, then work manually. |
 
-**Drawer:** Pipeline log, symbol table with reference counts, rename history, (when enabled) a compact AST view after parse, and a **console** for trying out JavaScript line by line. Variables carry over from one line to the next. **Load output** runs the cleaned code in there so you can call its functions; for just a part, select it and right-click › **Run selection in console**.
+**Drawer:** Pipeline log, symbol table with reference counts, the list of renames (clear it to go back to the original names on the next run), (when enabled) a compact AST view after parse, and a **console** for trying out JavaScript line by line. Variables carry over from one line to the next. **Load output** runs the cleaned code in there so you can call its functions; for just a part, select it and right-click › **Run selection in console**.
 
 **Side panels:** **Strings** scan, **annotations** tied to bindings (they survive renames and save with the project), and a **diff** view between raw input and current output.
 
@@ -78,9 +78,11 @@ New puzzles are written by Claude and tested by [`daily-bot`](daily-bot/README.m
 
 ## Security note
 
-When **Webcrack** runs (either because you selected it or because another engine failed and the worker fell back), it may **evaluate decoder snippets from your input inside the worker**. Only analyze code you trust; treat unknown samples like running untrusted code (network access is still constrained by the browser, but CPU loops or surprising behavior are possible).
+When **Webcrack** runs (either because you selected it or because another engine failed and the worker fell back), it may **run the string decoder it finds in your input**. That happens in a sandboxed worker with no network and no access to your saved sessions, for 10 seconds at most. Pick the engine **None** if nothing from your input should run at all.
 
-The drawer's **console** runs what you type in a separate sandboxed worker, with no network and no access to your saved sessions. An endless loop there can be stopped without losing anything else.
+The drawer's **console** runs what you type in the same kind of sandbox. An endless loop there can be stopped without losing anything else.
+
+While the pipeline runs, its button turns into **Stop**. Stopping leaves the output as it was.
 
 ---
 

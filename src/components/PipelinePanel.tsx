@@ -21,7 +21,7 @@ const ENGINE_INFO: Record<DeobEngine, { label: string; tag: string; desc: string
   webcrack: {
     label: 'Webcrack',
     tag: 'UNPACK',
-    desc: 'Unpacks bundles (webpack, browserify) and runs its own deobfuscation passes; output can diverge a lot from the pasted file when unpacking or rewriting modules. May run extracted decoder JS in the worker (see warning below).',
+    desc: 'Unpacks bundles (webpack, browserify) and runs its own deobfuscation passes; output can diverge a lot from the pasted file when unpacking or rewriting modules. May run the script’s own string decoder in a sandbox (see below).',
   },
   none: {
     label: 'None / manual',
@@ -166,10 +166,9 @@ export function PipelinePanel({ config, onChange, onClose }: Props) {
                   <span className="txt-amber text-[12px] mt-0.5">▲</span>
                   <div className="text-[11px] txt-bone-1 leading-snug">
                     <strong className="txt-amber">Code execution.</strong> When Webcrack runs (selected engine, or
-                    automatic fallback if Wakaru or Synchrony throws), this app evaluates decoder snippets from your
-                    paste inside a Web Worker via <code className="txt-bone-2">new Function</code>. That is not a
-                    hardened sandbox: treat unknown or hostile samples as untrusted (for example, they can still use{' '}
-                    <code className="txt-bone-2">fetch</code> from a worker or burn CPU). Use engine{' '}
+                    automatic fallback if Wakaru or Synchrony throws), it may run the string decoder from your paste.
+                    That happens in a sandbox with no network and no access to your saved sessions, for 10 seconds at
+                    most. Use engine{' '}
                     <strong className="txt-amber">None</strong> or disable the deobfuscation step if you need static
                     handling only.
                   </div>

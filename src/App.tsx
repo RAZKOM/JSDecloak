@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Monaco } from '@monaco-editor/react';
 import type { editor } from 'monaco-editor';
-import { Range } from 'monaco-editor';
+import { KeyCode, KeyMod, Range } from 'monaco-editor';
 import { Toolbar } from './components/Toolbar';
 import { CodeEditor } from './components/CodeEditor';
 import { Splitter } from './components/Splitter';
@@ -15,7 +15,7 @@ import { DiffPane } from './components/DiffPane';
 import { DailyBar } from './components/DailyBar';
 import { DailyBrief } from './components/DailyBrief';
 import { DailyPanel } from './components/DailyPanel';
-import { usePipeline } from './hooks/usePipeline';
+import { usePipeline, type RenameBatchOp } from './hooks/usePipeline';
 import { useAutosave } from './hooks/useAutosave';
 import { useDaily } from './hooks/useDaily';
 import {
@@ -36,6 +36,7 @@ import { buildProjectFile, isProjectFile, normalizeProject } from './utils/proje
 import { clearSession, loadSession, saveSession, shelfKey, within } from './utils/sessionStore';
 import { fetchPuzzle, holdsPuzzle, puzzleFileName, type Puzzle } from './utils/dailyCatalog';
 import { loadProgress, NO_PROGRESS, needsBrief, shareText, shouldKeepSession } from './utils/dailyProgress';
+import { isSameScript } from './utils/sameScript';
 import { isFirstVisit, loadAppSettings, persistAppSettings, type AppSettings } from './utils/appSettings';
 import { monacoThemeIdForAppTheme } from './monaco/jsdecloakMonacoThemes';
 import SAMPLE_OBFUSCATED from './defaultSampleInput.js?raw';
@@ -83,16 +84,16 @@ function takeLinkedPuzzleId(): number | null {
   return Number(match[1]);
 }
 
-function renameOpsEquivalent(a: RenameOp, b: RenameOp): boolean {
-  return a.from === b.from && a.to === b.to && a.scopePath === b.scopePath;
-}
-
+/** A step in the output's undo history that made one rename, or a batch of them. */
 type OutputRenameUndoFrame = {
   before: string;
   after: string;
-  op: RenameOp;
+  ops: RenameOp[];
   active: boolean;
 };
+
+/** On Windows the editor has its own line endings, and the worker's code doesn't. */
+const plainLines = (text: string) => text.replaceAll('\r\n', '\n');
 
 /** Captured once at module load so the first log line has a stable timestamp without calling Date.now during render. */
 const INITIAL_LOG_TS = Date.now();
@@ -100,7 +101,7 @@ const INITIAL_LOG_TS = Date.now();
 const DEFAULT_CONFIG: PipelineConfig = {
   steps: [
     { id: 'format', enabled: true, label: 'Formatter / Beautifier', description: 'unminify with js-beautify · non-destructive · runs first' },
-    { id: 'deobfuscate', enabled: true, label: 'Deobfuscation', description: 'apply selected engine · Webcrack may run extracted JS in a worker (see pipeline panel)' },
+    { id: 'deobfuscate', enabled: true, label: 'Deobfuscation', description: 'apply selected engine · Webcrack may run the script’s own decoder in a sandbox (see below)' },
     { id: 'parse', enabled: true, label: 'AST parse + index', description: 'build symbol table · count refs · flag suspicious' },
   ],
   engine: 'webcrack',
@@ -170,6 +171,9 @@ export default function App() {
   const summaryRefreshTimerRef = useRef<number | null>(null);
   const summaryRefreshEpochRef = useRef(0);
   const outputRenameUndoFramesRef = useRef<OutputRenameUndoFrame[]>([]);
+  /** The input as it was last run. The renames in the list are about this code. */
+  const ranInputRef = useRef<string | null>(null);
+  const runRef = useRef<() => void>(() => {});
   const renameUndoUiRef = useRef<{
     appendLog: (entries: LogEntry[]) => void;
     scheduleSummaryRefresh: (code: string) => void;
@@ -184,7 +188,7 @@ export default function App() {
   const formatBridgeRef = useRef<FormatBridge>({
     getFormatOptions: () => ({ indentSize: 2, printWidth: 100 }),
   });
-  const { run, renameBusy, execute, renameBatch } = usePipeline();
+  const { run, renameBusy, execute, renameBatch, stop } = usePipeline();
   const daily = useDaily();
   const { begin: beginPuzzle, markBriefed } = daily;
   // Null again as soon as other code is pasted over the puzzle, and back if that is undone.
@@ -201,6 +205,10 @@ export default function App() {
 
   const clearOutputRenameUndoFrames = useCallback(() => {
     outputRenameUndoFramesRef.current = [];
+  }, []);
+
+  const recordOutputRenames = useCallback((before: string, after: string, ops: RenameOp[]) => {
+    outputRenameUndoFramesRef.current.push({ before: plainLines(before), after: plainLines(after), ops, active: true });
   }, []);
 
   const outputBindingNotesBridgeRef = useRef<OutputBindingNotesBridgeRef>({
@@ -235,9 +243,7 @@ export default function App() {
   useEffect(() => {
     renameBridgeRef.current.appendLog = appendLog;
     renameBridgeRef.current.setRenameOps = setRenameOps;
-    renameBridgeRef.current.recordOutputRenameFrame = (frame) => {
-      outputRenameUndoFramesRef.current.push({ ...frame, active: true });
-    };
+    renameBridgeRef.current.recordOutputRenameFrame = ({ before, after, ops }) => recordOutputRenames(before, after, ops);
     renameBridgeRef.current.onRenamed = ({ from, to, scopePath, codeAfterRename }) => {
       setAnnotations((prev) => migrateAnnotationOnRename(prev, from, to, scopePath));
       scheduleSummaryRefresh(codeAfterRename);
@@ -246,7 +252,7 @@ export default function App() {
       indentSize: config.indentSize,
       printWidth: config.printWidth,
     });
-  }, [appendLog, config.indentSize, config.printWidth, scheduleSummaryRefresh]);
+  }, [appendLog, config.indentSize, config.printWidth, recordOutputRenames, scheduleSummaryRefresh]);
 
   useEffect(() => {
     const bridge = outputBindingNotesBridgeRef.current;
@@ -289,6 +295,7 @@ export default function App() {
   const showProject = useCallback((proj: ProjectFile, nextPuzzle: Puzzle | null) => {
     benchEpochRef.current++;
     clearOutputRenameUndoFrames();
+    ranInputRef.current = proj.output ? proj.input : null;
     setInput(proj.input);
     setOutput(proj.output);
     setFileName(proj.fileName);
@@ -517,69 +524,54 @@ export default function App() {
     return out;
   }, [summary?.symbols, annotations]);
 
-  const onInputEditorMount = useCallback((ed: editor.IStandaloneCodeEditor) => {
-    inputEditorRef.current = ed;
-    ed.onDidDispose(() => {
-      if (inputEditorRef.current === ed) inputEditorRef.current = null;
+  /** In an editor Ctrl+Enter means "insert line below", and the window never gets to hear it. */
+  const addRunShortcut = useCallback((ed: editor.IStandaloneCodeEditor) => {
+    ed.addAction({
+      id: 'jsdecloak.run',
+      label: 'Run pipeline',
+      keybindings: [KeyMod.CtrlCmd | KeyCode.Enter],
+      run: () => runRef.current(),
     });
   }, []);
 
+  const onInputEditorMount = useCallback((ed: editor.IStandaloneCodeEditor) => {
+    inputEditorRef.current = ed;
+    addRunShortcut(ed);
+    ed.onDidDispose(() => {
+      if (inputEditorRef.current === ed) inputEditorRef.current = null;
+    });
+  }, [addRunShortcut]);
+
   const onOutputEditorMount = useCallback((ed: editor.IStandaloneCodeEditor) => {
     outputEditorRef.current = ed;
+    addRunShortcut(ed);
     const model = ed.getModel();
     if (!model) return;
 
     const disposable = model.onDidChangeContent((e) => {
       if (!e.isUndoing && !e.isRedoing) return;
       const value = model.getValue();
-      const frames = outputRenameUndoFramesRef.current;
+      const text = plainLines(value);
+      const undoing = e.isUndoing;
+      const frame = outputRenameUndoFramesRef.current.findLast(
+        (f) => f.active === undoing && (undoing ? f.before : f.after) === text,
+      );
+      if (!frame) return;
+      frame.active = !undoing;
+      const { ops } = frame;
+      const affected = new Set(ops);
+      setRenameOps((prev) => [...prev.filter((op) => !affected.has(op)), ...(undoing ? [] : ops)]);
+      setAnnotations((prev) => (undoing ? ops.toReversed() : ops).reduce(
+        (notes, { from, to, scopePath }) => (undoing
+          ? migrateAnnotationOnRename(notes, to, from, scopePath)
+          : migrateAnnotationOnRename(notes, from, to, scopePath)),
+        prev,
+      ));
+      const [{ from, to }] = ops;
+      const what = ops.length > 1 ? `${ops.length} renames` : undoing ? `"${to}" → "${from}"` : `"${from}" → "${to}"`;
       const ui = renameUndoUiRef.current;
-
-      if (e.isUndoing) {
-        for (let i = frames.length - 1; i >= 0; i--) {
-          const f = frames[i];
-          if (f.active && f.before === value) {
-            f.active = false;
-            const op = f.op;
-            setRenameOps((prev) => {
-              const idx = prev.findLastIndex((p) => renameOpsEquivalent(p, op));
-              if (idx === -1) return prev;
-              return prev.slice(0, idx).concat(prev.slice(idx + 1));
-            });
-            setAnnotations((prev) => migrateAnnotationOnRename(prev, op.to, op.from, op.scopePath));
-            ui.appendLog([
-              {
-                ts: Date.now(),
-                level: 'info',
-                source: 'rename',
-                message: `undo · synced rename map · "${op.to}" → "${op.from}"`,
-              },
-            ]);
-            ui.scheduleSummaryRefresh(value);
-            break;
-          }
-        }
-      } else if (e.isRedoing) {
-        for (let i = frames.length - 1; i >= 0; i--) {
-          const f = frames[i];
-          if (!f.active && f.after === value) {
-            f.active = true;
-            const op = f.op;
-            setRenameOps((prev) => [...prev, op]);
-            setAnnotations((prev) => migrateAnnotationOnRename(prev, op.from, op.to, op.scopePath));
-            ui.appendLog([
-              {
-                ts: Date.now(),
-                level: 'info',
-                source: 'rename',
-                message: `redo · synced rename map · "${op.from}" → "${op.to}"`,
-              },
-            ]);
-            ui.scheduleSummaryRefresh(value);
-            break;
-          }
-        }
-      }
+      ui.appendLog([{ ts: Date.now(), level: 'info', source: 'rename', message: `${undoing ? 'undo' : 'redo'} · synced rename map · ${what}` }]);
+      ui.scheduleSummaryRefresh(value);
     });
 
     ed.addAction({
@@ -598,7 +590,7 @@ export default function App() {
       disposable.dispose();
       if (outputEditorRef.current === ed) outputEditorRef.current = null;
     });
-  }, []);
+  }, [addRunShortcut]);
 
   const onInputMonacoBeforeMount = useCallback((monaco: Monaco) => {
     registerOutputRenameProvider(monaco, () => renameBridgeRef.current);
@@ -615,14 +607,25 @@ export default function App() {
     if (puzzle) beginPuzzle(puzzle.id);
     const epoch = benchEpochRef.current;
     appendLog([{ ts: Date.now(), level: 'info', source: 'ui', message: `> run · ${config.engine} · ${config.steps.filter(s => s.enabled).map(s => s.id).join(' → ')}` }]);
-    const result = await execute(input, config);
+    const isNewCode = ranInputRef.current !== null && !isSameScript(ranInputRef.current, input);
+    const result = await execute(input, config, isNewCode ? [] : renameOps);
     if (epoch !== benchEpochRef.current) return;
-    clearOutputRenameUndoFrames();
+    if (!result) {
+      appendLog([{ ts: Date.now(), level: 'warn', source: 'pipeline', message: 'stopped · the output is what it was before' }]);
+      return;
+    }
+    appendLog(result.log);
+    if (result.failed) return;
+    if (isNewCode && renameOps.length > 0) {
+      setRenameOps([]);
+      clearOutputRenameUndoFrames();
+      appendLog([{ ts: Date.now(), level: 'info', source: 'rename', message: `this is different code, so its rename list starts empty · ${renameOps.length} from the last code were dropped` }]);
+    }
     setOutput(result.output);
     const formattedIn = result.formattedInput;
     if (formattedIn != null) setInput(formattedIn);
+    ranInputRef.current = formattedIn ?? input;
     setSummary(result.summary);
-    appendLog(result.log);
     const didFormatInput = formattedIn != null;
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -630,7 +633,11 @@ export default function App() {
         if (didFormatInput) resetEditorViewportToStart(inputEditorRef.current);
       });
     });
-  }, [run.running, input, config, execute, appendLog, clearOutputRenameUndoFrames, puzzle, beginPuzzle]);
+  }, [run.running, input, config, renameOps, execute, appendLog, clearOutputRenameUndoFrames, puzzle, beginPuzzle]);
+
+  useEffect(() => {
+    runRef.current = () => void onRun();
+  }, [onRun]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -741,13 +748,13 @@ export default function App() {
     fileInputRef.current?.click();
   }
   async function onFile(file: File) {
-    if (puzzle) {
-      if (!(await shelveBench())) return;
-      setRenameOps([]);
-      setAnnotations([]);
-    }
+    if (puzzle && !(await shelveBench())) return;
     benchEpochRef.current++;
     setOpenedPuzzle(null);
+    // These are about the code that was here before.
+    setRenameOps([]);
+    setAnnotations([]);
+    ranInputRef.current = null;
     if (file.size > 5 * 1024 * 1024) {
       appendLog([{ ts: Date.now(), level: 'warn', source: 'file', message: `large file (${(file.size / 1024 / 1024).toFixed(1)}MB) · processing may take time` }]);
     }
@@ -824,34 +831,8 @@ export default function App() {
       return;
     }
 
-    const target = output || input;
-    clearOutputRenameUndoFrames();
-    const opsForWorker = entries.map((e) => ({
-      from: e.from,
-      to: e.to,
-      ...(e.scopePath ? { scopePath: e.scopePath } : {}),
-    }));
-    const result = await renameBatch(target, opsForWorker, config);
-    setOutput(result.code);
-    if (result.summary) setSummary(result.summary);
-    setRenameOps((prev) => [
-      ...prev,
-      ...result.applied.map((a) => ({ from: a.from, to: a.to, ts: Date.now(), scopePath: a.scopePath })),
-    ]);
-    setAnnotations((prev) => {
-      let next = prev;
-      for (const a of result.applied) {
-        next = migrateAnnotationOnRename(next, a.from, a.to, a.scopePath);
-      }
-      return next;
-    });
-    appendLog([
-      ...result.log,
-      { ts: Date.now(), level: 'ok', source: 'rename-map', message: `applied ${result.applied.length}/${entries.length} entries` },
-      ...(result.skipped.length > 0
-        ? [{ ts: Date.now(), level: 'warn' as const, source: 'rename-map', message: `skipped ${result.skipped.length}: ${result.skipped.slice(0, 5).map((s) => s.from).join(', ')}${result.skipped.length > 5 ? '…' : ''}` }]
-        : []),
-    ]);
+    const result = await applyRenames(entries.map(({ from, to, scopePath }) => ({ from, to, ...(scopePath ? { scopePath } : {}) })));
+    appendLog([{ ts: Date.now(), level: 'ok', source: 'rename-map', message: `applied ${result.applied.length}/${entries.length} entries` }]);
   }
 
   function onExportProject() {
@@ -918,33 +899,35 @@ export default function App() {
     }
   }
 
-  async function applyQueueRenames(
-    opsRaw: Array<{ from: string; to: string; scopePath?: string; position?: { line: number; column: number } }>,
-  ) {
-    clearOutputRenameUndoFrames();
-    const target = output || input;
-    appendLog([{ ts: Date.now(), level: 'info', source: 'rename', message: `batch · sending ${opsRaw.length} ops to worker` }]);
-    const result = await renameBatch(target, opsRaw, config);
+  /** Renames in the output as a single step, so one undo takes all of them back. */
+  async function applyRenames(ops: RenameBatchOp[]) {
+    const epoch = benchEpochRef.current;
+    const before = outputEditorRef.current?.getModel()?.getValue() ?? output;
+    const result = await renameBatch(output || input, ops, config);
+    appendLog(result.log);
+    if (result.applied.length === 0 || epoch !== benchEpochRef.current) return result;
+    const done: RenameOp[] = result.applied.map(({ from, to, scopePath }) => ({ from, to, ts: Date.now(), scopePath }));
+    recordOutputRenames(before, result.code, done);
     setOutput(result.code);
     if (result.summary) setSummary(result.summary);
-    const appliedOps: RenameOp[] = result.applied.map((a) => ({
-      from: a.from,
-      to: a.to,
-      ts: Date.now(),
-      scopePath: a.scopePath,
-    }));
-    setRenameOps((prev) => [...prev, ...appliedOps]);
-    setAnnotations((prev) => {
-      let next = prev;
-      for (const op of appliedOps) {
-        next = migrateAnnotationOnRename(next, op.from, op.to, op.scopePath);
-      }
-      return next;
-    });
-    appendLog([
-      ...result.log,
-      { ts: Date.now(), level: 'ok', source: 'rename', message: `batch · ${result.applied.length} applied / ${result.skipped.length} skipped` },
-    ]);
+    setRenameOps((prev) => [...prev, ...done]);
+    setAnnotations((prev) => done.reduce((notes, op) => migrateAnnotationOnRename(notes, op.from, op.to, op.scopePath), prev));
+    return result;
+  }
+
+  async function applyQueueRenames(ops: RenameBatchOp[]) {
+    appendLog([{ ts: Date.now(), level: 'info', source: 'rename', message: `batch · sending ${ops.length} ops to worker` }]);
+    const result = await applyRenames(ops);
+    appendLog([{ ts: Date.now(), level: 'ok', source: 'rename', message: `batch · ${result.applied.length} applied / ${result.skipped.length} skipped` }]);
+  }
+
+  /** Every run makes the renames again, so this is the way back to the original names. */
+  function onClearRenames() {
+    if (renameOps.length === 0) return;
+    if (!confirm(`Forget ${renameOps.length === 1 ? 'this rename' : `these ${renameOps.length} renames`}? The next run starts from the original names.`)) return;
+    setRenameOps([]);
+    clearOutputRenameUndoFrames();
+    appendLog([{ ts: Date.now(), level: 'info', source: 'rename', message: 'rename list cleared · run the pipeline to get the original names back' }]);
   }
 
   const puzzleProgress = (puzzle && daily.progress[puzzle.id]) || NO_PROGRESS;
@@ -999,6 +982,7 @@ export default function App() {
         currentStep={run.step}
         onLoad={triggerLoad}
         onRun={onRun}
+        onStop={stop}
         onExport={onExport}
         onExportMap={onExportMap}
         onLoadMap={() => renameMapInputRef.current?.click()}
@@ -1190,6 +1174,7 @@ export default function App() {
           onClear={() => {
             setLog([]);
           }}
+          onClearRenames={onClearRenames}
           onRevealInOutput={revealInOutput}
         />
       </div>

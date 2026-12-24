@@ -12,6 +12,7 @@ interface Props {
   currentStep: string | null;
   onLoad: () => void;
   onRun: () => void;
+  onStop: () => void;
   onExport: () => void;
   onExportMap: () => void;
   onLoadMap: () => void;
@@ -51,6 +52,14 @@ function IconPlay() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
       <path d="M8 5v14l11-7L8 5z" />
+    </svg>
+  );
+}
+
+function IconStop() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <path d="M6 6h12v12H6z" />
     </svg>
   );
 }
@@ -123,7 +132,7 @@ export function Toolbar(props: Props) {
   };
 
   const runLabel = props.running
-    ? `Running · ${props.currentStep ?? ''} ${Math.round(props.progressPercent)}%`
+    ? `Stop · ${props.currentStep ?? ''} ${Math.round(props.progressPercent)}%`
     : 'Run pipeline';
 
   const runTitle = props.running
@@ -198,11 +207,10 @@ export function Toolbar(props: Props) {
                 type="button"
                 className="menu-item"
                 role="menuitem"
-                disabled={props.running}
-                onClick={() => { props.onRun(); close(); }}
+                onClick={() => { if (props.running) props.onStop(); else props.onRun(); close(); }}
               >
-                Run pipeline
-                <span className="menu-hint">⌘ ↵</span>
+                {props.running ? 'Stop' : 'Run pipeline'}
+                {!props.running && <span className="menu-hint">⌘ ↵</span>}
               </button>
             </div>
           )}
@@ -386,13 +394,16 @@ export function Toolbar(props: Props) {
         </button>
         <button
           type="button"
-          onClick={props.onRun}
-          disabled={props.running}
+          onClick={(e) => {
+            if (!props.running) props.onRun();
+            // The second half of a double-click on Run isn't meant to stop it.
+            else if (e.detail < 2) props.onStop();
+          }}
           className={`toolbar-icon-btn toolbar-icon-btn-primary ${props.running ? 'pulse' : ''}`}
           title={runTitle}
-          aria-label={props.running ? runLabel : 'Run pipeline'}
+          aria-label={runLabel}
         >
-          <IconPlay />
+          {props.running ? <IconStop /> : <IconPlay />}
         </button>
         <span className="toolbar-quick-sep" aria-hidden="true" />
         <button

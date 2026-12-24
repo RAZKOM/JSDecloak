@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 
-import type { PipelineConfig, PipelineResult, LogEntry, SymbolInfo, ParseSummary, OutlineNode, StringLiteralEntry } from '../types';
+import type { PipelineConfig, PipelineResult, LogEntry, RenameOp, SymbolInfo, ParseSummary, OutlineNode, StringLiteralEntry } from '../types';
 import { parse } from '@babel/parser';
 import type { NodePath } from '@babel/traverse';
 import _traverse from '@babel/traverse';
@@ -9,7 +9,7 @@ import { serializeAstToSlim } from '../utils/astSlimSerialize';
 import { isObfuscated } from '../utils/obfuscation';
 import { buildJsBeautifyOptions } from '../utils/jsBeautifyOptions';
 import { scopePathOf } from '../utils/scopePath';
-import { batchRenameBindings } from '../utils/rename';
+import { batchRenameBindings, repeatRenames, type BatchRenameResult } from '../utils/rename';
 import jsBeautify from 'js-beautify';
 
 // Babel's CJS interop: when bundled to ESM, the default export is wrapped.
@@ -21,6 +21,8 @@ interface PipelineMessage {
   type: 'run';
   input: string;
   config: PipelineConfig;
+  /** Made on an earlier run's output, and wanted on this one's too. */
+  renames: RenameOp[];
   jobId: string;
 }
 
@@ -66,10 +68,11 @@ interface RenameBatchDoneMessage {
   log: LogEntry[];
 }
 
-interface ErrorMessage {
-  type: 'error';
-  jobId: string;
-  error: string;
+/** Asks the page to run a script's own string decoder, and to answer on the port. */
+interface DecodeMessage {
+  type: 'decode';
+  code: string;
+  port: MessagePort;
 }
 
 type CjsRequire = (specifier: string) => unknown;
@@ -188,14 +191,18 @@ function installAssertRequireShim(entries: LogEntry[]) {
   log(entries, 'info', 'wakaru', 'installed worker require shim for assert/fs/os');
 }
 
-function createWebcrackWorkerSandbox() {
-  return async (code: string): Promise<unknown> => {
-    // Evaluate decoder snippets in an isolated callable scope for browser workers.
-    const fn = new Function(
-      `"use strict"; return (${code});`,
-    ) as () => unknown;
-    return fn();
-  };
+/** Never here: this worker can reach saved sessions and the network. The page has a sandbox for it. */
+function decodeOnPage(code: string): Promise<unknown> {
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve, reject) => {
+    port1.onmessage = ({ data }: MessageEvent<{ value: unknown } | { error: string }>) => {
+      port1.close();
+      if ('error' in data) reject(new Error(data.error));
+      else resolve(data.value);
+    };
+    const msg: DecodeMessage = { type: 'decode', code, port: port2 };
+    self.postMessage(msg, [port2]);
+  });
 }
 
 function log(entries: LogEntry[], level: LogEntry['level'], source: string, message: string) {
@@ -207,12 +214,13 @@ function postProgress(jobId: string, step: string, percent: number) {
   self.postMessage(msg);
 }
 
+function beautify(code: string, { indentSize, printWidth }: PipelineConfig): string {
+  return jsBeautify.js_beautify(code, buildJsBeautifyOptions({ indentSize, printWidth }));
+}
+
 async function runFormat(code: string, config: PipelineConfig, entries: LogEntry[]): Promise<string> {
   try {
-    const out = jsBeautify.js_beautify(
-      code,
-      buildJsBeautifyOptions({ indentSize: config.indentSize, printWidth: config.printWidth }),
-    );
+    const out = beautify(code, config);
     log(entries, 'ok', 'format', `js-beautify: ${code.length} → ${out.length} chars`);
     return out;
   } catch (e) {
@@ -231,7 +239,7 @@ async function runWebcrack(code: string, entries: LogEntry[]): Promise<string> {
       unminify: true,
       deobfuscate: true,
       mangle: false,
-      sandbox: createWebcrackWorkerSandbox(),
+      sandbox: decodeOnPage,
     });
     if (result.bundle) {
       log(entries, 'info', 'webcrack', `detected bundle: ${result.bundle.type}`);
@@ -689,6 +697,26 @@ function runParse(code: string, config: PipelineConfig, entries: LogEntry[]): Pa
   return summary;
 }
 
+/** Skipped renames worth spelling out in the log. */
+const MAX_SKIPPED_LOGGED = 8;
+
+function logSkipped(entries: LogEntry[], skipped: BatchRenameResult['skipped']): void {
+  for (const { op, reason } of skipped.slice(0, MAX_SKIPPED_LOGGED)) {
+    log(entries, 'warn', 'rename', `skipped "${op.from}" → "${op.to}" · ${reason}`);
+  }
+  const rest = skipped.length - MAX_SKIPPED_LOGGED;
+  if (rest > 0) log(entries, 'warn', 'rename', `and ${rest} more were skipped`);
+}
+
+/** Fresh output has the original names again, so this puts back the ones chosen before. */
+function runRepeatRenames(code: string, renames: RenameOp[], config: PipelineConfig, entries: LogEntry[]): string {
+  const result = repeatRenames(code, renames);
+  const total = result.applied.length + result.skipped.length;
+  log(entries, result.applied.length > 0 ? 'ok' : 'warn', 'rename', `put back ${result.applied.length} of ${total} renames`);
+  logSkipped(entries, result.skipped);
+  return result.applied.length > 0 ? beautify(result.code, config) : code;
+}
+
 /**
  * Execute a batch of renames against `input` in the worker, then re-parse so
  * the symbol table the UI shows is consistent with the renamed code. Single
@@ -704,6 +732,7 @@ function handleRenameBatch(msg: RenameBatchMessage): void {
   const result = batchRenameBindings(input, ops);
   const t1 = Date.now();
   log(entries, 'ok', 'rename', `applied ${result.applied.length} / skipped ${result.skipped.length} · ${t1 - t0}ms`);
+  logSkipped(entries, result.skipped);
 
   // Re-parse for AST/symbols only (renames are textual; skip format/deobfuscate).
   let summary: ParseSummary | null = null;
@@ -732,9 +761,17 @@ self.addEventListener('message', async (ev: MessageEvent<PipelineMessage | Renam
     return;
   }
   if (msg.type !== 'run') return;
-  const { jobId, input, config } = msg;
+  const { jobId, input, config, renames } = msg;
   const entries: LogEntry[] = [];
   let formattedInput: string | undefined;
+  const finish = (output: string, summary: ParseSummary | null) => {
+    const done: DoneMessage = {
+      type: 'done',
+      jobId,
+      result: { output, log: entries, summary, ...(formattedInput !== undefined ? { formattedInput } : {}) },
+    };
+    self.postMessage(done);
+  };
 
   try {
     log(entries, 'info', 'pipeline', `start · input ${input.length} chars · engine=${config.engine}`);
@@ -744,6 +781,8 @@ self.addEventListener('message', async (ev: MessageEvent<PipelineMessage | Renam
     const slice = 100 / Math.max(1, enabledSteps.length);
 
     for (const step of enabledSteps) {
+      // Parsing describes the finished code, so it waits for the end wherever it is in the list.
+      if (step.id === 'parse') continue;
       postProgress(jobId, step.id, progressBase);
       if (step.id === 'format') {
         code = await runFormat(code, config, entries);
@@ -759,57 +798,23 @@ self.addEventListener('message', async (ev: MessageEvent<PipelineMessage | Renam
           code = before;
         }
         try {
-          code = jsBeautify.js_beautify(
-            code,
-            buildJsBeautifyOptions({ indentSize: config.indentSize, printWidth: config.printWidth }),
-          );
+          code = beautify(code, config);
         } catch { /* ignore */ }
-      } else if (step.id === 'parse') {
-        const summary = runParse(code, config, entries);
-        progressBase += slice;
-        postProgress(jobId, step.id, progressBase);
-        log(entries, 'ok', 'pipeline', `done · output ${code.length} chars`);
-        const done: DoneMessage = {
-          type: 'done',
-          jobId,
-          result: {
-            output: code,
-            log: entries,
-            summary,
-            ...(formattedInput !== undefined ? { formattedInput } : {}),
-          },
-        };
-        self.postMessage(done);
-        return;
       }
       progressBase += slice;
-      postProgress(jobId, step.id, progressBase);
+    }
+
+    if (renames.length > 0) code = runRepeatRenames(code, renames, config, entries);
+    let summary: ParseSummary | null = null;
+    if (enabledSteps.some(s => s.id === 'parse')) {
+      postProgress(jobId, 'parse', progressBase);
+      summary = runParse(code, config, entries);
     }
     log(entries, 'ok', 'pipeline', `done · output ${code.length} chars`);
-    const done: DoneMessage = {
-      type: 'done',
-      jobId,
-      result: {
-        output: code,
-        log: entries,
-        summary: null,
-        ...(formattedInput !== undefined ? { formattedInput } : {}),
-      },
-    };
-    self.postMessage(done);
+    finish(code, summary);
   } catch (e) {
-    const msg2: ErrorMessage = { type: 'error', jobId, error: e instanceof Error ? e.message : String(e) };
-    log(entries, 'err', 'pipeline', `pipeline aborted: ${msg2.error}`);
-    self.postMessage({
-      type: 'done',
-      jobId,
-      result: {
-        output: input,
-        log: entries,
-        summary: null,
-        ...(formattedInput !== undefined ? { formattedInput } : {}),
-      },
-    });
+    log(entries, 'err', 'pipeline', `pipeline aborted: ${e instanceof Error ? e.message : e}`);
+    finish(input, null);
   }
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { listBindings } from '../utils/rename';
 import { obfuscationScore } from '../utils/obfuscation';
 
@@ -27,7 +27,8 @@ interface QueueItem {
   kind: string;
   scopePath: string;
   score: number;
-  applied: boolean;
+  /** Decided, and waiting to be applied. */
+  marked: boolean;
   skipped: boolean;
 }
 
@@ -85,6 +86,32 @@ function assignSuggestedNewNames(items: QueueItem[], declaredNames: Iterable<str
   }
 }
 
+/** One row of what can be thousands, so typing a name only draws the row it's in. */
+const QueueRow = memo(function QueueRow({ item, index, isCurrent, onPick }: {
+  item: QueueItem;
+  index: number;
+  isCurrent: boolean;
+  onPick: (index: number) => void;
+}) {
+  return (
+    <button
+      onClick={() => onPick(index)}
+      className={`w-full flex items-center gap-2 px-2 py-1 text-left transition ${isCurrent ? '' : 'hover:bg-ink-2'}`}
+      style={{ background: isCurrent ? 'var(--color-ink-3)' : undefined }}
+    >
+      <span className="text-[10px] txt-bone-4 w-6">{String(index + 1).padStart(2, '0')}</span>
+      <span className={`text-[11px] flex-1 ${item.marked ? 'line-through txt-bone-4' : item.skipped ? 'txt-bone-4 italic' : ''}`}>
+        {item.oldName}
+        {item.newName && !item.marked && <span className="txt-bone-3"> → <span className="txt-matrix">{item.newName}</span></span>}
+        {item.marked && item.newName && <span className="txt-matrix"> → {item.newName}</span>}
+      </span>
+      <span className="text-[10px] txt-bone-4">{item.refCount}r</span>
+      {item.marked && <span className="text-[10px] txt-matrix">✓</span>}
+      {item.skipped && <span className="text-[10px] txt-bone-4">skip</span>}
+    </button>
+  );
+});
+
 export function RenameQueue({ code, onApply, onClose, busy }: Props) {
   const [items, setItems] = useState<QueueItem[]>([]);
   const [cursor, setCursor] = useState(0);
@@ -92,13 +119,9 @@ export function RenameQueue({ code, onApply, onClose, busy }: Props) {
   useEffect(() => {
     const bindings = listBindings(code);
     const next: QueueItem[] = [];
-    const seen = new Set<string>();
     for (const b of bindings) {
       const score = obfuscationScore(b.name);
       if (score < 0.7 && !(score >= 0.2 && b.refCount >= 3)) continue;
-      const key = `${b.name}@${b.scopePath}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
       next.push({
         oldName: b.name,
         newName: '',
@@ -108,7 +131,7 @@ export function RenameQueue({ code, onApply, onClose, busy }: Props) {
         kind: b.kind,
         scopePath: b.scopePath,
         score,
-        applied: false,
+        marked: false,
         skipped: false,
       });
     }
@@ -118,44 +141,32 @@ export function RenameQueue({ code, onApply, onClose, busy }: Props) {
     setCursor(0);
   }, [code]);
 
-  const pending = useMemo(() => items.filter(i => !i.applied && !i.skipped), [items]);
+  const pending = useMemo(() => items.filter(i => !i.marked && !i.skipped), [items]);
+  const ready = useMemo(() => items.filter(i => !i.skipped && i.newName.trim()), [items]);
 
   function updateAt(i: number, patch: Partial<QueueItem>) {
     setItems(prev => prev.map((it, idx) => idx === i ? { ...it, ...patch } : it));
   }
 
   function skip() {
-    updateAt(cursor, { skipped: true });
+    updateAt(cursor, { skipped: true, marked: false });
     setCursor(c => Math.min(c + 1, items.length - 1));
   }
 
-  function applyOne() {
+  function mark() {
     const it = items[cursor];
     if (!it || !it.newName.trim()) return;
-    updateAt(cursor, { applied: true });
+    updateAt(cursor, { marked: true, skipped: false });
     setCursor(c => Math.min(c + 1, items.length - 1));
   }
 
   function applyAll() {
-    const pendingOps: PendingOp[] = [];
-    for (const it of items) {
-      if (it.applied || it.skipped) continue;
-      if (!it.newName.trim()) continue;
-      pendingOps.push({
-        from: it.oldName,
-        to: it.newName,
-        scopePath: it.scopePath,
-        position: { line: it.line, column: it.column },
-      });
-    }
-    if (pendingOps.length === 0) {
-      onClose();
-      return;
-    }
-    setItems((prev) => prev.map((it) =>
-      !it.applied && !it.skipped && it.newName.trim() ? { ...it, applied: true } : it,
-    ));
-    void onApply(pendingOps);
+    void onApply(ready.map((it) => ({
+      from: it.oldName,
+      to: it.newName,
+      scopePath: it.scopePath,
+      position: { line: it.line, column: it.column },
+    })));
     onClose();
   }
 
@@ -213,7 +224,7 @@ export function RenameQueue({ code, onApply, onClose, busy }: Props) {
                 value={current.newName}
                 onChange={(e) => updateAt(cursor, { newName: e.target.value })}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') applyOne();
+                  if (e.key === 'Enter') mark();
                   if (e.key === 'Escape') onClose();
                 }}
                 className="w-full text-[14px]! py-2!"
@@ -229,27 +240,9 @@ export function RenameQueue({ code, onApply, onClose, busy }: Props) {
                 queue · click any row to jump
               </div>
               <div className="max-h-[260px] overflow-y-auto space-y-0.5">
-                {items.map((it, i) => {
-                  const isCurrent = i === cursor;
-                  return (
-                    <button
-                      key={i}
-                      onClick={() => setCursor(i)}
-                      className={`w-full flex items-center gap-2 px-2 py-1 text-left transition ${isCurrent ? '' : 'hover:bg-ink-2'}`}
-                      style={{ background: isCurrent ? 'var(--color-ink-3)' : undefined }}
-                    >
-                      <span className="text-[10px] txt-bone-4 w-6">{String(i + 1).padStart(2, '0')}</span>
-                      <span className={`text-[11px] flex-1 ${it.applied ? 'line-through txt-bone-4' : it.skipped ? 'txt-bone-4 italic' : ''}`}>
-                        {it.oldName}
-                        {it.newName && !it.applied && <span className="txt-bone-3"> → <span className="txt-matrix">{it.newName}</span></span>}
-                        {it.applied && it.newName && <span className="txt-matrix"> → {it.newName}</span>}
-                      </span>
-                      <span className="text-[10px] txt-bone-4">{it.refCount}r</span>
-                      {it.applied && <span className="text-[10px] txt-matrix">✓</span>}
-                      {it.skipped && <span className="text-[10px] txt-bone-4">skip</span>}
-                    </button>
-                  );
-                })}
+                {items.map((it, i) => (
+                  <QueueRow key={i} item={it} index={i} isCurrent={i === cursor} onPick={setCursor} />
+                ))}
               </div>
             </div>
           </div>
@@ -258,14 +251,14 @@ export function RenameQueue({ code, onApply, onClose, busy }: Props) {
         <div className="panel-header border-t border-b-0!" style={{ borderColor: 'var(--color-line)' }}>
           <div className="flex items-center gap-2">
             <button onClick={skip} disabled={!current} className="btn">skip</button>
-            <button onClick={applyOne} disabled={!current || !current.newName.trim()} className="btn">mark · next</button>
+            <button onClick={mark} disabled={!current || !current.newName.trim()} className="btn">mark · next</button>
           </div>
           <button
             onClick={applyAll}
             className="btn btn-primary"
-            disabled={busy || items.every(i => i.applied || i.skipped || !i.newName.trim())}
+            disabled={busy || ready.length === 0}
           >
-            {busy ? '⟳ working…' : 'apply all queued ↵'}
+            {busy ? '⟳ working…' : `apply ${ready.length} ${ready.length === 1 ? 'rename' : 'renames'}`}
           </button>
         </div>
       </div>

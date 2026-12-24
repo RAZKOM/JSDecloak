@@ -107,6 +107,8 @@ export interface PipelineResult {
   log: LogEntry[];
   summary: ParseSummary | null;
   formattedInput?: string;
+  /** The worker broke down, so there's a log but no output. */
+  failed?: boolean;
 }
 
 export interface RenameOp {
