@@ -5,7 +5,7 @@
 
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { prepareReplInput } from '../src/utils/replInput.ts';
+import { completionTarget, prepareReplInput } from '../src/utils/replInput.ts';
 
 let pass = 0, fail = 0;
 function check(name, got, wanted) {
@@ -72,7 +72,129 @@ check('endless printing is cut off', type('for (let i = 0; i < 5000; i++) consol
 console.log('\n[4] what loading the output says is there');
 check('top-level names, once each', prepareReplInput('var a = 1; var a = 2; const { b, c: [d] } = {}; function e(x) { var y }; class F {}; (function () { var g })()').names.join(), 'a,b,d,e,F');
 
-console.log('\n[5] a script\'s own string decoder');
+/** A worker that has run some lines, and what it answers about code that's still being typed. */
+function openForQuestions(lines, copy) {
+  const answers = [];
+  const listeners = {};
+  const context = vm.createContext({
+    postMessage: (message) => answers.push(message),
+    addEventListener: (type, listener) => { listeners[type] = listener; },
+    console: { log() {} },
+    performance: { now: () => performance.now() },
+    crypto: { getRandomValues: (list) => crypto.getRandomValues(list) },
+    setTimeout: () => 7,
+    clearTimeout() {},
+  });
+  vm.runInContext('globalThis.self = globalThis;', context);
+  vm.runInContext(WORKER, context);
+  if (copy !== undefined) listeners.message({ data: { copy } });
+  for (const line of lines) listeners.message({ data: { code: prepareReplInput(line).code } });
+  return (question) => {
+    listeners.message({ data: { ask: 1, ...question } });
+    return answers.at(-1);
+  };
+}
+
+console.log('\n[5] what can come next');
+{
+  const target = (before) => {
+    const { code, path } = completionTarget(before) ?? {};
+    return path ? path.join('>') : code;
+  };
+  check('any name', target('1 + de'), '');
+  check('after spreading dots too', target('[...li'), '');
+  check('a property', target('print(list[0].na'), 'list>0');
+  check('after a call', target('x = decode(1, "a.b").sp'), '(decode(1, "a.b"))');
+  check('after brackets', target('(a + b).'), '((a + b))');
+  check('after a chain over several lines', target('go(1)\n  .then(2)?.'), '(go(1)\n  .then(2))');
+  check('only what belongs to the dot', target('if (ready) run(x); !list.'), 'list');
+  check('not after a number', target('5.'), undefined);
+
+  const ask = openForQuestions(['const secret = "abc"; function decode(index, key = 2) { return index; } class Box { open() {} }', 'let box = new Box(); box.size = 4']);
+  const names = (path) => ask({ about: 'members', path }).members;
+  const found = (list, name) => { const { level, type, note } = list.find((m) => m.name === name) ?? {}; return `${level} ${type} ${note}`; };
+  check('variables, with their value', found(names([]), 'secret'), '0 value "abc"');
+  check('functions, with their parameters', found(names([]), 'decode'), '0 function (index, key = 2)');
+  check('classes', found(names([]), 'Box'), '0 class ');
+  check('then what was already there', found(names([]), 'Array'), '1 class ');
+  check('own properties before inherited ones', [found(names(['box']), 'size'), found(names(['box']), 'open')].join(), '0 value 4,1 function ()');
+  check('of text', found(names(['secret']), 'charCodeAt'), '1 function ');
+  check('no indexes', names(['secret']).some((m) => m.name === '0'), false);
+}
+
+console.log('\n[6] what a line would give');
+{
+  const path = (code) => JSON.stringify(prepareReplInput(code).path);
+  check('looking something up', path('list[0].name["x y"]'), '["list","0","name","x y"]');
+  check('anything else has to run', [path('a + 1'), path('f()'), path('a; b'), path('a = 1'), path('a[b]')].join(), 'null,null,null,null,null');
+
+  const lines = [
+    'let n = 0; const count = () => ++n; const later = { done: false }; setTimeout(() => { later.done = true; });',
+    'const start = Date.now(); const lucky = Math.random() < 0.1; const roll = () => Math.floor(Math.random() * 6);',
+    'const sly = { get peek() { n = 100; return n; } }',
+  ];
+  const real = openForQuestions(lines);
+  const look = (...keys) => real({ about: 'value', path: keys }).text;
+  check('a value', look('n'), '0');
+  check('a built-in getter', openForQuestions(['const map = new Map([[1, 2]])'])({ about: 'value', path: ['map', 'size'] }).text, '1');
+  check('a getter of the script has to run', `${real({ about: 'value', path: ['sly', 'peek'] }).hasToRun} ${look('n')}`, 'true 0');
+  check('something that is not there', look('nope'), undefined);
+  const long = openForQuestions(['const long = "x".repeat(2e6); const list = Array(5e5).fill(long)']);
+  check('huge values are cut short', ['long', 'list'].map((name) => long({ about: 'value', path: [name] }).text.length).join(), '500,500');
+
+  const inBoth = (code) => {
+    const [one, other] = [0, 1].map((copy) => openForQuestions(lines, copy)({ about: 'value', code: prepareReplInput(code).code }).text);
+    return one === other ? one : 'they differ';
+  };
+  check('a call', inBoth('count() + 1'), '2');
+  check('a function, in short', inBoth('count'), 'ƒ count()');
+  check('code that throws', inBoth('count.x.y'), undefined);
+  const coin = 'crypto.getRandomValues(new Uint8Array(1))[0] < 128';
+  for (const code of ['Date.now()', 'new Date().getFullYear()', 'Date()', 'Math.random() < 0.5', coin, 'start', 'lucky', 'roll()', 'later.done', 'setTimeout(count)']) {
+    check(`nothing certain: ${code}`, inBoth(code), 'they differ');
+  }
+  check('a fixed date is certain', inBoth('new Date(2026, 0, 5).getDate() + Date.UTC(1970, 0, 1)'), '5');
+  check('so is a timer that was cancelled', [0, 1].map((copy) => (
+    openForQuestions(['let runs = 0; clearTimeout(setTimeout(() => { runs++; }))'], copy)({ about: 'value', code: 'runs + 1' }).text
+  )).join(), '1,1');
+}
+
+console.log('\n[7] looking at a value never runs the script\'s code');
+{
+  // Each of these counts how often something of the script's was called.
+  const scripts = {
+    'a proxy': 'const it = new Proxy({ a: 1 }, new Proxy({}, { get: () => (...args) => { calls++; return Reflect.get(...args); } }))',
+    'a proxy that can be revoked': 'const it = Proxy.revocable({ a: 1 }, { ownKeys() { calls++; return []; }, getPrototypeOf() { calls++; return null; } }).proxy',
+    'something that inherits from a proxy': 'const it = Object.create(new Proxy({}, { get() { calls++; }, has() { calls++; }, getOwnPropertyDescriptor() { calls++; } }))',
+    'a regular expression with its own toString': 'const it = /x/; it.toString = () => { calls++; return ""; }',
+    'a class with its own name': 'class Named { static get name() { calls++; return "x"; } } const it = new Named()',
+    'an error with its own message': 'const it = new Error(); Object.defineProperty(it, "message", { get() { calls++; return "x"; } })',
+    'a list with a getter': 'const it = []; Object.defineProperty(it, 0, { enumerable: true, get() { calls++; return 1; } })',
+    'a getter bound to something': 'const it = Object.defineProperty({}, "a", { get: function () { calls++; }.bind(null) })',
+    'built-in methods that were replaced': `const it = { a: [1, 'b'] };
+      for (const holder of [Array.prototype, String.prototype, RegExp.prototype, Map.prototype, Function.prototype, Object, JSON]) {
+        for (const name of ['push', 'join', 'map', 'slice', 'includes', 'replace', 'trim', 'test', 'exec', 'has', 'set', 'toString', 'keys', 'getPrototypeOf', 'stringify']) {
+          const was = holder[name];
+          if (Object.prototype.hasOwnProperty.call(holder, name)) holder[name] = function () { calls++; return Reflect.apply(was, this, arguments); };
+        }
+      }`,
+  };
+  for (const [name, script] of Object.entries(scripts)) {
+    const ask = openForQuestions([`let calls = 0; ${script}; calls = 0`]);
+    for (const path of [[], ['it'], ['it', 'a']]) {
+      for (const about of ['members', 'value']) ask({ about, path });
+    }
+    check(name, ask({ about: 'value', path: ['calls'] }).text, '0');
+  }
+  check('what a proxy shows', type('new Proxy({ a: 1 }, {})', 'new Proxy([1, 2], {})', '({ p: new Proxy(function f() {}, {}) })'), 'Proxy {a: 1}\nProxy [1, 2]\n{p: Proxy ƒ f()}');
+  check('printing still works when push is being watched', type(
+    'const { push } = Array.prototype; Array.prototype.push = function (...values) { console.log("push", ...values); return push.apply(this, values); }; 0',
+    '[[1], { a: "b" }]', '[].push(5)',
+  ), '0\n[[1], {a: "b"}]\npush 5\n1');
+  check('something that only looks like a date', type('Object.create(Date.prototype)', 'Object.create(Map.prototype)'), 'Date {}\nMap {}');
+}
+
+console.log('\n[8] a script\'s own string decoder');
 {
   const answers = [];
   const context = vm.createContext({ postMessage: (message) => answers.push(message) });

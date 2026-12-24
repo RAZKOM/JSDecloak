@@ -52,7 +52,7 @@ A browser workbench for obfuscated JavaScript: pipeline passes, scope-aware rena
 | **Wakaru** | Broad AST-level restoration; can be the most invasive. If it throws inside the worker, the run **falls back to Webcrack** (check the log). |
 | **None** | Skip automated deobfuscation: beautify and parse only, then work manually. |
 
-**Drawer:** Pipeline log, symbol table with reference counts, the list of renames (clear it to go back to the original names on the next run), (when enabled) a compact AST view after parse, and a **console** for trying out JavaScript line by line. Variables carry over from one line to the next. **Load output** runs the cleaned code in there so you can call its functions; for just a part, select it and right-click › **Run selection in console**.
+**Drawer:** Pipeline log, symbol table with reference counts, the list of renames (clear it to go back to the original names on the next run), (when enabled) a compact AST view after parse, and a **console** for trying out JavaScript line by line. Variables carry over from one line to the next. It completes names from what's really there, like the functions of the script you loaded, and shows what a line would give before you press Enter. **Load output** runs the cleaned code in there so you can call its functions; for just a part, select it and right-click › **Run selection in console**.
 
 **Side panels:** **Strings** scan, **annotations** tied to bindings (they survive renames and save with the project), and a **diff** view between raw input and current output.
 
@@ -80,7 +80,7 @@ New puzzles are written by Claude and tested by [`daily-bot`](daily-bot/README.m
 
 When **Webcrack** runs (either because you selected it or because another engine failed and the worker fell back), it may **run the string decoder it finds in your input**. That happens in a sandboxed worker with no network and no access to your saved sessions, for 10 seconds at most. Pick the engine **None** if nothing from your input should run at all.
 
-The drawer's **console** runs what you type in the same kind of sandbox. An endless loop there can be stopped without losing anything else.
+The drawer's **console** runs what you type in the same kind of sandbox. An endless loop there can be stopped without losing anything else. What you're still typing never runs in the console itself. It's only tried in throwaway copies that are stopped after a second at most, so it can't change your variables or keep the console busy.
 
 While the pipeline runs, its button turns into **Stop**. Stopping leaves the output as it was.
 

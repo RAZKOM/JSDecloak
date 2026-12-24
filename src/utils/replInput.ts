@@ -1,5 +1,5 @@
-import { parse } from '@babel/parser';
-import { getOuterBindingIdentifiers } from '@babel/types';
+import { parse, parseExpression } from '@babel/parser';
+import { getOuterBindingIdentifiers, isIdentifier, isNumericLiteral, isStringLiteral, type Node, type Statement } from '@babel/types';
 
 export interface ReplInput {
   code: string;
@@ -9,6 +9,10 @@ export interface ReplInput {
   names: string[];
   /** It stops halfway, like `function f() {`. */
   unfinished: boolean;
+  /** It isn't JavaScript, or not yet. */
+  isBroken: boolean;
+  /** Set if all it does is look something up, like `list[0].name`. */
+  path: string[] | null;
 }
 
 /**
@@ -23,7 +27,7 @@ export function prepareReplInput(source: string): ReplInput {
     program = parse(code, { sourceType: 'script' }).program;
   } catch (e) {
     // Real mistakes go to `eval` as they are: it words them the way the browser's console does.
-    return { code: source, hasValue: true, names: [], unfinished: ranOut(e, source) };
+    return { code: source, hasValue: true, names: [], unfinished: ranOut(e, source), isBroken: true, path: null };
   }
 
   const edits: Array<[start: number, end: number, text: string]> = [];
@@ -50,7 +54,53 @@ export function prepareReplInput(source: string): ReplInput {
     hasValue: last?.type === 'ExpressionStatement' || last?.type === 'Directive',
     names: [...new Set(names)],
     unfinished: false,
+    isBroken: false,
+    path: program.directives.length === 0 && program.body.length === 1 ? pathOf(program.body[0]) : null,
   };
+}
+
+function pathOf(node: Statement | Node): string[] | null {
+  if (node.type === 'ExpressionStatement') return pathOf(node.expression);
+  if (isIdentifier(node)) return [node.name];
+  if (node.type !== 'MemberExpression') return null;
+  const { property, computed } = node;
+  const key = computed ? ((isStringLiteral(property) || isNumericLiteral(property)) ? String(property.value) : null) : isIdentifier(property) ? property.name : null;
+  const start = pathOf(node.object);
+  return start && key !== null ? [...start, key] : null;
+}
+
+/** As far back as an expression in front of a dot is looked for. */
+const MAX_RECEIVER = 300;
+const CAN_HAVE_MEMBERS = /^(Identifier|ThisExpression|(Optional)?(Member|Call)Expression|NewExpression|(String|Template|RegExp)Literal|TaggedTemplateExpression|ArrayExpression)$/;
+
+export interface CompletionTarget {
+  code: string;
+  /** Set if it only takes looking something up. Empty if there's no dot, so any name can go there. */
+  path: string[] | null;
+}
+
+/**
+ * What the name being typed at the end of `before` belongs to: the `list[0]` in
+ * `print(list[0].na`. Null if that's unclear.
+ */
+export function completionTarget(before: string): CompletionTarget | null {
+  const head = before.replace(/[\w$]*$/, '').trimEnd();
+  if (!head.endsWith('.') || head.endsWith('...')) return { code: '', path: [] };
+  const text = head.replace(/\??\.$/, '');
+
+  // The longest piece of code right before the dot that is one expression, and that a dot can follow.
+  let found: { node: Node; code: string } | null = null;
+  for (let start = text.length - 1; start >= Math.max(0, text.length - MAX_RECEIVER); start--) {
+    if (/\s/.test(text[start]) || (/[\w$]/.test(text[start]) && /[\w$.]/.test(text[start - 1] ?? ''))) continue;
+    const code = text.slice(start);
+    try {
+      const node = parseExpression(code);
+      const isCallable = node.type !== 'NewExpression' || code.trimEnd().endsWith(')');
+      if (node.extra?.parenthesized || (CAN_HAVE_MEMBERS.test(node.type) && isCallable)) found = { node, code };
+    } catch { /* It starts further back. */ }
+  }
+  if (!found) return null;
+  return { code: `(${found.code})`, path: found.node.extra?.parenthesized ? null : pathOf(found.node) };
 }
 
 /** `{a: 1}` alone on a line is a block to JavaScript, but at a prompt it's meant as an object. */

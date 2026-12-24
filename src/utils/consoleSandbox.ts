@@ -1,5 +1,6 @@
 import workerSource from '../workers/console.worker.js?raw';
 import type { LogLevel } from '../types';
+import { createSandbox } from './sandbox';
 
 /** Something to run. `code` and `hasValue` come from prepareReplInput. */
 export interface SandboxJob {
@@ -15,68 +16,86 @@ export interface SandboxMessage {
   text: string | null;
   /** Set on the message that ends a run. Runs end in the order they started. */
   run?: number;
+  /** How long that run took. */
+  ms?: number;
+}
+
+/** What to find out about code that's still being typed: what it gives, or what can follow it. */
+export type About = 'value' | 'members';
+
+/** Something that can be typed next. */
+export interface Suggestion {
+  name: string;
+  type: 'function' | 'class' | 'value';
+  /** A function's parameters, or a short form of a value. */
+  note: string;
+  /** The lower, the closer to what was asked about. */
+  level: number;
+}
+
+export interface Answer {
+  ask: number;
+  text?: string;
+  members?: Suggestion[];
+  /** It can't be looked up, only found out by running some of the script's code. */
+  hasToRun?: boolean;
+}
+
+/** Code in the sandbox can send messages too, so this makes sure it's an answer. */
+export function readAnswer(data: unknown): Answer | null {
+  const { ask, text, members, hasToRun } = (data ?? {}) as Partial<Record<keyof Answer, unknown>>;
+  if (typeof ask !== 'number') return null;
+  return {
+    ask,
+    hasToRun: hasToRun === true,
+    ...(typeof text === 'string' ? { text } : {}),
+    ...(Array.isArray(members) ? { members: members.filter((m) => typeof m?.name === 'string' && typeof m.note === 'string') } : {}),
+  };
 }
 
 export interface ConsoleSandbox {
   run: (run: number, job: SandboxJob) => void;
+  /**
+   * Looks something up without running any of the script's code. An empty path is for the names an
+   * expression can start with. Null if there's no answer soon, like while something is running.
+   */
+  look: (about: About, path: readonly string[]) => Promise<Answer | null>;
   /** Stops whatever is running. The variables go with it. */
   restart: () => void;
   dispose: () => void;
 }
 
-// Scripts may run and that's all. The worker inherits this, so no network either.
-const CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:";
+const LOOK_MS = 1_000;
 
-/** Passes messages between the page and the worker. A string is the worker's source, and starts a new one. */
-const FRAME = `<!doctype html>
-<meta http-equiv="Content-Security-Policy" content="${CSP}">
-<script>
-  let worker;
-  const broken = ({ message }) => parent.postMessage(
-    { level: 'err', text: 'the console can\\'t run in this browser' + (message ? ': ' + message : ''), run: Infinity }, '*');
-  addEventListener('message', ({ source, data }) => {
-    if (source !== parent) return;
-    if (typeof data !== 'string') return worker?.postMessage(data);
-    worker?.terminate();
-    try {
-      worker = new Worker(URL.createObjectURL(new Blob([data], { type: 'text/javascript' })));
-      worker.onmessage = (e) => parent.postMessage(e.data, '*');
-      worker.onerror = broken;
-    } catch (e) {
-      broken(e);
-    }
-  });
-</script>`;
-
-/**
- * Where the console tab runs code: a worker, because that can be stopped in the middle of an endless
- * loop, inside a sandboxed frame, which keeps pasted code away from saved sessions and the network.
- */
+/** Where the console tab runs code. */
 export function createConsoleSandbox(onMessage: (message: SandboxMessage) => void): ConsoleSandbox {
-  const frame = document.createElement('iframe');
-  frame.setAttribute('sandbox', 'allow-scripts');
-  frame.hidden = true;
-  frame.srcdoc = FRAME;
-  const loaded = new Promise((resolve) => {
-    frame.addEventListener('load', resolve, { once: true });
-  });
-  const post = (data: unknown) => void loaded.then(() => frame.contentWindow?.postMessage(data, '*'));
-
-  const listen = ({ source, data }: MessageEvent) => {
-    if (source !== frame.contentWindow) return;
-    // Code in there can call postMessage too, so this may not be one of ours.
-    if (data?.text === null || typeof data?.text === 'string') onMessage(data);
-  };
-  window.addEventListener('message', listen);
-  document.body.append(frame);
-  post(workerSource);
+  let lastAsk = 0;
+  const waiting = new Map<number, (answer: Answer | null) => void>();
+  const sandbox = createSandbox(
+    (data) => {
+      const answer = readAnswer(data);
+      if (answer) return waiting.get(answer.ask)?.(answer);
+      const message = data as SandboxMessage | null | undefined;
+      if (message?.text === null || typeof message?.text === 'string') onMessage(message);
+    },
+    (reason) => onMessage({ level: 'err', text: `the console can't run in this browser: ${reason}`, run: Infinity }),
+  );
+  sandbox.start(workerSource);
 
   return {
-    run: (run, { code, hasValue, answer }) => post({ run, code, hasValue, answer }),
-    restart: () => post(workerSource),
-    dispose: () => {
-      window.removeEventListener('message', listen);
-      frame.remove();
-    },
+    run: (run, { code, hasValue, answer }) => sandbox.post({ run, code, hasValue, answer }),
+    look: (about, path) => new Promise((resolve) => {
+      const ask = ++lastAsk;
+      const finish = (answer: Answer | null) => {
+        window.clearTimeout(timer);
+        waiting.delete(ask);
+        resolve(answer);
+      };
+      const timer = window.setTimeout(() => finish(null), LOOK_MS);
+      waiting.set(ask, finish);
+      sandbox.post({ ask, about, path });
+    }),
+    restart: () => sandbox.start(workerSource),
+    dispose: sandbox.dispose,
   };
 }

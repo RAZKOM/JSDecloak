@@ -720,28 +720,20 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
 .console-row.warn { color: var(--color-amber); }
 .console-row.err { color: var(--color-rust); }
 
-/* The copy of the text in ::after makes the input as tall as what's in it. */
-.console-input { display: grid; }
-.console-input::after {
-  content: attr(data-text) ' ';
-  visibility: hidden;
-}
-.console-input::after,
-.console-input textarea {
-  grid-area: 1 / 1;
-  font: inherit;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.console-input textarea {
-  padding: 0;
-  border: none;
-  background: none;
-  resize: none;
+.console-input .monaco-editor,
+.console-input .monaco-editor-background,
+.console-input .monaco-editor .margin { background: none !important; }
+.console-input .monaco-editor { outline: none; }
+
+/* What the line being typed would give. It takes up its line when it's empty too, so the prompt stays put. */
+.console-prediction { color: var(--color-bone-3); font-style: italic; }
+.console-prediction:hover { background: none; }
+.console-prediction > :last-child {
+  min-height: 1lh;
+  white-space: pre;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
-.console-input textarea:focus { box-shadow: none; }
-.console-input textarea::placeholder { color: var(--color-bone-4); font-style: italic; }
 
 /* Most lines finish before anyone could read this. */
 .console-running { animation: daily-waiting 200ms ease-out 300ms both; }
