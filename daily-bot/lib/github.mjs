@@ -68,6 +68,11 @@ export class Repo {
     }
   }
 
+  /** The last few times the site was deployed, newest first. */
+  async deploys() {
+    return (await this.request('GET', `/actions/workflows/deploy-github-pages.yml/runs?branch=${this.branch}&per_page=10`)).workflow_runs;
+  }
+
   /** An unreferenced blob is invisible and gets garbage collected, so this proves write access safely. */
   async proveWriteAccess() {
     await this.request('POST', '/git/blobs', { body: { content: 'write access check', encoding: 'utf-8' } });

@@ -1,4 +1,6 @@
 node_modules/
 secrets.env
+telegram.env
+deploys.json
 archive/
 logs/

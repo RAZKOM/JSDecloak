@@ -1,7 +1,7 @@
-/** Runs the real bot.mjs against stand-ins for the Claude and GitHub APIs. */
+/** Runs the real bot.mjs and watch.mjs against stand-ins for the Claude, GitHub and Telegram APIs. */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +11,7 @@ import { serializeIndex } from '../lib/puzzle.mjs';
 import { addDays, daysToFill, difficultyFor, localDay } from '../lib/schedule.mjs';
 
 const bot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bot.mjs');
+const watcher = path.join(path.dirname(bot), 'watch.mjs');
 const today = localDay();
 
 const GOOD = {
@@ -112,22 +113,37 @@ function githubServer(puzzles, { pushInBetween = false } = {}) {
   }).then((server) => ({ ...server, state }));
 }
 
+function telegramServer({ down = false } = {}) {
+  const messages = [];
+  return listen((req, res) => {
+    assert.equal(req.url, '/bottg-test/sendMessage');
+    if (!down) messages.push(req.body);
+    res.writeHead(down ? 502 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(down ? { ok: false, description: 'Bad Gateway' } : { ok: true, result: {} }));
+  }).then((server) => ({ ...server, messages }));
+}
+
+/** Always set, so a telegram.env that's really here is never used by a test. */
+const telegramEnv = (server) => ({ TELEGRAM_BOT_TOKEN: 'tg-test', TELEGRAM_CHAT_ID: '7', TELEGRAM_API_URL: server.url });
+
 const row = (id, date) => ({ id, date, title: `Old ${id}`, difficulty: 'easy', blurb: 'Old.' });
 
 async function runBot({ replies = [], puzzles, args = [], github = {} }) {
   const claude = await claudeServer(replies);
   const hub = await githubServer(puzzles, github);
+  const telegram = await telegramServer();
   const archive = mkdtempSync(path.join(os.tmpdir(), 'daily-bot-'));
   const { code, output } = await new Promise((resolve) => {
     execFile(process.execPath, [bot, ...args], {
-      env: { ...process.env, ANTHROPIC_API_KEY: 'sk-test', ANTHROPIC_BASE_URL: claude.url, GITHUB_TOKEN: 'gh-test', GITHUB_API_URL: hub.url, DAILY_ARCHIVE: archive },
+      env: { ...process.env, ANTHROPIC_API_KEY: 'sk-test', ANTHROPIC_BASE_URL: claude.url, GITHUB_TOKEN: 'gh-test', GITHUB_API_URL: hub.url, DAILY_ARCHIVE: archive, ...telegramEnv(telegram) },
     }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, output: stdout + stderr }));
   });
   claude.close();
   hub.close();
+  telegram.close();
   const saved = Object.fromEntries(readdirSync(archive).map((name) => [name, readFileSync(path.join(archive, name), 'utf8')]));
   rmSync(archive, { recursive: true });
-  return { code, output, claude: claude.requests, hub: hub.state, saved };
+  return { code, output, claude: claude.requests, hub: hub.state, messages: telegram.messages, saved };
 }
 
 test('writes, retries and publishes', { concurrency: true }, async (t) => {
@@ -157,6 +173,7 @@ test('writes, retries and publishes', { concurrency: true }, async (t) => {
     }
     assert.equal(JSON.parse(r.saved['0008.json']).key, 'OPEN-SESAME');
     assert.match(r.output, /2 Claude calls, about \$0\.28/);
+    assert.deepEqual(r.messages, [], 'the deploy that follows gets the message');
   });
 
   await t.test('a title that has been used is sent back', async () => {
@@ -200,6 +217,10 @@ test('writes, retries and publishes', { concurrency: true }, async (t) => {
     assert.equal(r.code, 1);
     assert.match(r.output, /Claude rejected ANTHROPIC_API_KEY/);
     assert.equal(r.hub.writes.length, 0);
+    assert.equal(r.messages.length, 1);
+    assert.match(r.messages[0].text, new RegExp(`stopped\nClaude rejected[^]*\nThe site has puzzles through ${today}\\.`));
+    assert.ok(!r.messages[0].disable_notification, 'this one should be heard');
+    assert.ok(!/tg-test|gh-test|sk-test/.test(r.output + r.messages[0].text));
   });
 
   await t.test('a dry run publishes nothing', async () => {
@@ -207,6 +228,72 @@ test('writes, retries and publishes', { concurrency: true }, async (t) => {
     assert.equal(r.code, 0, r.output);
     assert.equal(r.hub.writes.length, 0);
     assert.ok(r.saved['dry-run.json'] && r.saved['dry-run.public.json']);
+  });
+});
+
+const deploy = (id, conclusion, title, run_attempt = 1) => ({
+  id, run_attempt, conclusion, status: conclusion ? 'completed' : 'in_progress',
+  html_url: `https://github.test/run/${id}`, head_commit: { message: `${title}\n\nMore about it.` },
+});
+
+/** Runs the watcher once per list of deploys, like launchd would. Each list is newest first, like GitHub's. */
+async function runWatcher(rounds) {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'daily-watch-'));
+  const results = [];
+  for (const { runs, down } of rounds) {
+    const hub = await listen((req, res) => {
+      assert.match(req.url, /^\/repos\/RAZKOM\/JSDecloak\/actions\/workflows\/deploy-github-pages\.yml\/runs\?branch=main&/);
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ workflow_runs: runs }));
+    });
+    const telegram = await telegramServer({ down });
+    const output = await new Promise((resolve) => {
+      execFile(process.execPath, [watcher], {
+        env: { ...process.env, GITHUB_TOKEN: 'gh-test', GITHUB_API_URL: hub.url, DEPLOYS_FILE: path.join(folder, 'deploys.json'), ...telegramEnv(telegram) },
+      }, (error, stdout, stderr) => resolve(stdout + stderr));
+    });
+    hub.close();
+    telegram.close();
+    assert.ok(!/tg-test|gh-test/.test(output), output);
+    results.push({ texts: telegram.messages.map((m) => m.text), quiet: telegram.messages.map((m) => m.disable_notification), output });
+  }
+  rmSync(folder, { recursive: true });
+  return results;
+}
+
+test('messages about deploys', { concurrency: true }, async (t) => {
+  const old = deploy(1, 'success', 'Old news');
+
+  await t.test('one for each deploy that finished, once', async () => {
+    const [first, busy, done, after] = await runWatcher([
+      { runs: [old] },
+      { runs: [deploy(2, null, 'Fixed the queue'), old] },
+      { runs: [deploy(3, 'failure', 'Broke the build'), deploy(2, 'success', 'Fixed the queue'), old] },
+      { runs: [deploy(3, 'failure', 'Broke the build'), deploy(2, 'success', 'Fixed the queue'), old] },
+    ]);
+    assert.deepEqual(first.texts, [], 'nothing about what happened before it was set up');
+    assert.deepEqual(busy.texts, []);
+    assert.deepEqual(done.texts, ['✅ JSDecloak is live\nFixed the queue', "❌ JSDecloak didn't deploy\nBroke the build\nhttps://github.test/run/3"]);
+    assert.deepEqual(done.quiet, [true, false], 'only trouble makes a sound');
+    assert.deepEqual(after.texts, []);
+  });
+
+  await t.test('nothing about one that a newer push replaced', async () => {
+    const [, round] = await runWatcher([{ runs: [old] }, { runs: [deploy(3, 'success', 'Newer'), deploy(2, 'cancelled', 'Replaced'), old] }]);
+    assert.deepEqual(round.texts, ['✅ JSDecloak is live\nNewer']);
+  });
+
+  await t.test('a failed one that is run again counts again', async () => {
+    const [, failed, again] = await runWatcher([{ runs: [old] }, { runs: [deploy(2, 'failure', 'Flaky'), old] }, { runs: [deploy(2, 'success', 'Flaky', 2), old] }]);
+    assert.match(failed.texts[0], /didn't deploy/);
+    assert.deepEqual(again.texts, ['✅ JSDecloak is live\nFlaky']);
+  });
+
+  await t.test('while Telegram is down, it waits', async () => {
+    const runs = [deploy(2, 'success', 'Fixed the queue'), old];
+    const [, down, later] = await runWatcher([{ runs: [old] }, { runs, down: true }, { runs }]);
+    assert.match(down.output, /will try again: Telegram answered 502: Bad Gateway/);
+    assert.deepEqual(later.texts, ['✅ JSDecloak is live\nFixed the queue']);
   });
 });
 

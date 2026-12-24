@@ -9,18 +9,20 @@ Writes JSDecloak's daily puzzle. It runs once a day on a Mac at home, asks Claud
 3. **Make a GitHub token** that can only write to this repo: [open the form](https://github.com/settings/personal-access-tokens/new?name=jsdecloak-daily-bot&description=Publishes+the+daily+puzzle+to+JSDecloak&target_name=RAZKOM&expires_in=366&contents=write), choose **Only select repositories**, pick **JSDecloak**, and leave the permissions as they are.
 4. **Make a Claude API key** at [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys). Give it its own workspace with a monthly spend limit, and scope the key to that workspace.
 5. **Turn it on**, in a terminal of your own: `ssh -t chat JSDecloakDaily/setup.sh`. It asks for both keys, tests them, and schedules the job for 6:10 every morning.
+6. **Get messages on your phone** (optional). On the Mac, make `~/JSDecloakDaily/telegram.env` with the `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` of a Telegram bot of yours, or link to a file that has them. Then run `./setup.sh telegram`. It tells you about every deploy of the site, whoever pushed it, and when the bot can't write a puzzle. Only trouble makes a sound.
 
 ## Look after it
 
 | | On the Mac, in `~/JSDecloakDaily` |
 |---|---|
-| What happened | `tail logs/bot.log` |
+| What happened | `tail logs/bot.log`, and `logs/deploys.log` for the messages about deploys |
 | Run it now | `launchctl kickstart gui/$UID/com.jsdecloak.daily` |
 | Test the keys (free) | `node --env-file=secrets.env bot.mjs check` |
 | See a puzzle without publishing it | `node --env-file=secrets.env bot.mjs --dry-run` |
 | Answers | `archive/`, never in the log or the repo |
 | Replace a key | `./setup.sh` |
 | Turn it off | `launchctl bootout gui/$UID/com.jsdecloak.daily && rm ~/Library/LaunchAgents/com.jsdecloak.daily.plist` |
+| Turn off the messages about deploys | the same with `com.jsdecloak.deploys` |
 
 The bot commits to `main`, so pull before you push. To take a puzzle down, delete its row from `public/daily/index.json`. If it was the newest one, the bot writes a replacement on its next run.
 

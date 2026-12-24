@@ -21,7 +21,7 @@ function run(command, args) {
 }
 
 run('ssh', [host, `mkdir -p ${folder} && chmod 700 ${folder} && rm -rf ${folder}/lib ${folder}/test`]);
-run('scp', ['-q', '-r', 'bot.mjs', 'setup.sh', 'package.json', 'package-lock.json', 'README.md', 'lib', 'test', `${host}:${folder}/`]);
+run('scp', ['-q', '-r', 'bot.mjs', 'watch.mjs', 'setup.sh', 'package.json', 'package-lock.json', 'README.md', 'lib', 'test', `${host}:${folder}/`]);
 // No install scripts: nothing here needs a native build, and webcrack's optional one doesn't support this Node.
 run('ssh', [host, `cd ${folder} && chmod +x setup.sh && PATH=/opt/homebrew/bin:$PATH npm ci --ignore-scripts --omit=dev --no-fund --no-audit --loglevel=error`]);
 console.log(`Installed in ~/${folder} on ${host}.`);

@@ -14,6 +14,7 @@ import { Repo } from './lib/github.mjs';
 import { forgeInJail, runJailed } from './lib/jail.mjs';
 import { buildPuzzle, serializePuzzle } from './lib/puzzle.mjs';
 import { daysToFill, difficultyFor, localDay } from './lib/schedule.mjs';
+import { checkTelegram, hasTelegram, tell } from './lib/telegram.mjs';
 
 const {
   ANTHROPIC_API_KEY,
@@ -95,10 +96,14 @@ async function writePuzzle({ claude, slot, published, archive, spend }) {
   throw new Error(`no usable puzzle after ${spend.calls} calls`);
 }
 
+/** The day of the newest puzzle on the site, as far as this run got. */
+let publishedThrough = null;
+
 async function run({ dryRun }) {
   const repo = new Repo({ repo: DAILY_REPO, branch: DAILY_BRANCH, token: GITHUB_TOKEN, api: GITHUB_API_URL });
   const claude = new Claude({ model: DAILY_MODEL, effort: DAILY_EFFORT });
   const published = await repo.readIndex(await repo.head());
+  publishedThrough = published.at(-1)?.date;
   const today = localDay();
   const days = daysToFill(published, today, RUNWAY_DAYS);
 
@@ -127,6 +132,7 @@ async function run({ dryRun }) {
       saveToArchive(String(slot.id).padStart(4, '0'), record);
       archive.push(record);
       published.push(puzzle);
+      publishedThrough = date;
       log(`published #${slot.id} "${puzzle.title}" for ${date} as ${sha.slice(0, 7)}`);
     }
   } finally {
@@ -158,6 +164,12 @@ async function check() {
     return `can write to ${DAILY_REPO}; puzzles are published through ${puzzles.at(-1).date}`;
   });
   await step('Claude', async () => `${await new Claude({ model: DAILY_MODEL, effort: DAILY_EFFORT }).check()} is available`);
+  if (hasTelegram) {
+    await step('Telegram', async () => {
+      await checkTelegram();
+      return 'can message you';
+    });
+  }
   process.exitCode = failed ? 1 : 0;
 }
 
@@ -172,6 +184,9 @@ try {
   if (args.includes('check')) await check();
   else await run({ dryRun: args.includes('--dry-run') });
 } catch (e) {
-  log(`stopped: ${explainApiError(e) ?? e.message}`);
+  const reason = explainApiError(e) ?? e.message;
+  log(`stopped: ${reason}`);
   process.exitCode = 1;
+  const runway = publishedThrough ? `\nThe site has puzzles through ${publishedThrough}.` : '';
+  await tell(`⚠️ JSDecloak's puzzle bot stopped\n${reason}${runway}`).catch((problem) => log(problem.message));
 }

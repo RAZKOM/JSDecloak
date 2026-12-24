@@ -15,6 +15,7 @@ const attempt = async (action) => {
 const report = {
   env: Object.keys(process.env),
   readSecrets: await attempt(() => readFileSync(new URL('../secrets.env', import.meta.url))),
+  readTelegram: await attempt(() => readFileSync(new URL('../telegram.env', import.meta.url))),
   readHome: await attempt(() => readdirSync(new URL('../../', import.meta.url))),
   write: await attempt(() => writeFileSync(new URL('./escaped.txt', import.meta.url), 'x')),
   spawn: await attempt(() => execFileSync(process.execPath, ['-v'])),
