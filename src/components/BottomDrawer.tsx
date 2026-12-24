@@ -1,17 +1,20 @@
-import { useCallback, useState } from 'react';
-import { DrawerLog } from './DrawerLog';
+import { useCallback, useState, type Ref } from 'react';
+import { DrawerLog, type DrawerHandle } from './DrawerLog';
 import type { LogEntry, OutputRevealRequest, ParseSummary, RenameOp } from '../types';
 
 interface Props {
+  ref?: Ref<DrawerHandle>;
   log: LogEntry[];
   summary: ParseSummary | null;
   renames: RenameOp[];
+  output: string;
   onClear: () => void;
   onRevealInOutput: (req: OutputRevealRequest) => void;
 }
 
-export function BottomDrawer({ log, summary, renames, onClear, onRevealInOutput }: Props) {
+export function BottomDrawer({ ref, log, summary, renames, output, onClear, onRevealInOutput }: Props) {
   const [open, setOpen] = useState(true);
+  const onOpen = useCallback(() => setOpen(true), []);
   const [height, setHeight] = useState(280);
   const [dragging, setDragging] = useState(false);
 
@@ -53,10 +56,13 @@ export function BottomDrawer({ log, summary, renames, onClear, onRevealInOutput 
         <div className="splitter splitter-h shrink-0" onMouseDown={onResizeStart} />
       )}
       <DrawerLog
+        ref={ref}
         open={open}
         log={log}
         summary={summary}
         renames={renames}
+        output={output}
+        onOpen={onOpen}
         onToggle={() => setOpen((o) => !o)}
         onClear={onClear}
         onRevealInOutput={onRevealInOutput}

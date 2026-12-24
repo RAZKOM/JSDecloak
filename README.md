@@ -52,7 +52,7 @@ A browser workbench for obfuscated JavaScript: pipeline passes, scope-aware rena
 | **Wakaru** | Broad AST-level restoration; can be the most invasive. If it throws inside the worker, the run **falls back to Webcrack** (check the log). |
 | **None** | Skip automated deobfuscation: beautify and parse only, then work manually. |
 
-**Drawer:** Pipeline log, symbol table with reference counts, rename history, and (when enabled) a compact AST view after parse.
+**Drawer:** Pipeline log, symbol table with reference counts, rename history, (when enabled) a compact AST view after parse, and a **console** for trying out JavaScript line by line. Variables carry over from one line to the next. **Load output** runs the cleaned code in there so you can call its functions; for just a part, select it and right-click › **Run selection in console**.
 
 **Side panels:** **Strings** scan, **annotations** tied to bindings (they survive renames and save with the project), and a **diff** view between raw input and current output.
 
@@ -80,6 +80,8 @@ New puzzles are written by Claude and tested by [`daily-bot`](daily-bot/README.m
 
 When **Webcrack** runs (either because you selected it or because another engine failed and the worker fell back), it may **evaluate decoder snippets from your input inside the worker**. Only analyze code you trust; treat unknown samples like running untrusted code (network access is still constrained by the browser, but CPU loops or surprising behavior are possible).
 
+The drawer's **console** runs what you type in a separate sandboxed worker, with no network and no access to your saved sessions. An endless loop there can be stopped without losing anything else.
+
 ---
 
 ## Run locally
@@ -106,6 +108,7 @@ node scripts/test-webcrack.mjs
 node scripts/probe-engines.mjs
 node scripts/test-shims.mjs
 node scripts/smoke-daily.mjs
+node scripts/smoke-console.mjs
 ```
 
 `scripts/smoke-new.mjs` covers newer project/rename/annotation paths via TypeScript loaded with **jiti**; install `jiti` if you want to run that script.

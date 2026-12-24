@@ -7,6 +7,7 @@ import { CodeEditor } from './components/CodeEditor';
 import { Splitter } from './components/Splitter';
 import { PipelinePanel } from './components/PipelinePanel';
 import { BottomDrawer } from './components/BottomDrawer';
+import type { DrawerHandle } from './components/DrawerLog';
 import { RenameQueue } from './components/RenameQueue';
 import { StringsPanel } from './components/StringsPanel';
 import { AnnotationsPanel } from './components/AnnotationsPanel';
@@ -159,6 +160,7 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
   const renameMapInputRef = useRef<HTMLInputElement>(null);
+  const drawerRef = useRef<DrawerHandle>(null);
   const outputEditorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const inputEditorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const outputTextRef = useRef(output);
@@ -578,6 +580,18 @@ export default function App() {
           }
         }
       }
+    });
+
+    ed.addAction({
+      id: 'jsdecloak.output.runInConsole',
+      label: 'Run selection in console',
+      precondition: 'editorHasSelection',
+      contextMenuGroupId: 'navigation',
+      contextMenuOrder: 11,
+      run: () => {
+        const parts = (ed.getSelections() ?? []).map((range) => model.getValueInRange(range));
+        drawerRef.current?.runInConsole(parts.join('\n'));
+      },
     });
 
     ed.onDidDispose(() => {
@@ -1168,9 +1182,11 @@ export default function App() {
         </div>
 
         <BottomDrawer
+          ref={drawerRef}
           log={log}
           summary={summary}
           renames={renameOps}
+          output={output}
           onClear={() => {
             setLog([]);
           }}

@@ -708,6 +708,46 @@ input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:foc
 .log-row.err { border-left-color: var(--color-rust); }
 .log-row:hover { background: var(--color-ink-2); }
 
+/* Console tab: log rows, with a prompt in front of what was typed */
+.console-row {
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  gap: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.console-row.input { color: var(--color-bone-3); }
+.console-row.note { color: var(--color-bone-4); font-style: italic; }
+.console-row.warn { color: var(--color-amber); }
+.console-row.err { color: var(--color-rust); }
+
+/* The copy of the text in ::after makes the input as tall as what's in it. */
+.console-input { display: grid; }
+.console-input::after {
+  content: attr(data-text) ' ';
+  visibility: hidden;
+}
+.console-input::after,
+.console-input textarea {
+  grid-area: 1 / 1;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.console-input textarea {
+  padding: 0;
+  border: none;
+  background: none;
+  resize: none;
+  overflow: hidden;
+}
+.console-input textarea:focus { box-shadow: none; }
+.console-input textarea::placeholder { color: var(--color-bone-4); font-style: italic; }
+
+/* Most lines finish before anyone could read this. */
+.console-running { animation: daily-waiting 200ms ease-out 300ms both; }
+.console-running button { cursor: pointer; }
+.console-running button:hover { text-decoration: underline; }
+
 /* Splitter handle */
 .splitter {
   background: var(--color-ink-0);

@@ -1,27 +1,47 @@
-import { useMemo, useState } from 'react';
+import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import type { LogEntry, OutputRevealRequest, ParseSummary, RenameOp } from '../types';
+import { useConsole } from '../hooks/useConsole';
 import { AstParseTab } from './AstParseTab';
+import { ConsoleTab } from './ConsoleTab';
+
+export interface DrawerHandle {
+  /** Opens the console and runs this in it. */
+  runInConsole: (code: string) => void;
+}
 
 interface Props {
+  ref?: Ref<DrawerHandle>;
   open: boolean;
   log: LogEntry[];
   summary: ParseSummary | null;
   renames: RenameOp[];
+  output: string;
+  onOpen: () => void;
   onToggle: () => void;
   onClear: () => void;
   onRevealInOutput: (req: OutputRevealRequest) => void;
 }
 
-type Tab = 'log' | 'ast' | 'renames';
+type Tab = 'log' | 'ast' | 'renames' | 'console';
 
 function formatTime(ts: number) {
   const d = new Date(ts);
   return d.toTimeString().split(' ')[0] + '.' + String(d.getMilliseconds()).padStart(3, '0');
 }
 
-export function DrawerLog({ open, log, summary, renames, onToggle, onClear, onRevealInOutput }: Props) {
+export function DrawerLog({ ref, open, log, summary, renames, output, onOpen, onToggle, onClear, onRevealInOutput }: Props) {
   const [tab, setTab] = useState<Tab>('log');
   const [filter, setFilter] = useState('');
+  const session = useConsole();
+  const { runSelection } = session;
+
+  useImperativeHandle(ref, () => ({
+    runInConsole(code) {
+      onOpen();
+      setTab('console');
+      runSelection(code);
+    },
+  }), [onOpen, runSelection]);
 
   const filteredLog = useMemo(() => {
     if (!filter) return log;
@@ -51,26 +71,40 @@ export function DrawerLog({ open, log, summary, renames, onToggle, onClear, onRe
               <button onClick={() => setTab('renames')} className={`tab ${tab === 'renames' ? 'active' : ''}`}>
                 renames <span className="txt-bone-4 ml-1">{renames.length}</span>
               </button>
+              <button onClick={() => setTab('console')} className={`tab ${tab === 'console' ? 'active' : ''}`}>
+                console
+              </button>
             </>
           )}
         </div>
         {open && (
           <div className="flex items-center gap-2 pr-2">
-            <input
-              type="text"
-              placeholder={tab === 'log' ? 'filter log' : tab === 'ast' ? 'filter symbols / outline' : 'filter'}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              className="py-0.5! text-[11px]! w-48"
-            />
-            <button onClick={onClear} className="btn btn-ghost py-0.5!">clear</button>
+            {tab === 'console' ? (
+              <button
+                onClick={() => session.load(output)}
+                disabled={!output}
+                className="btn btn-ghost py-0.5!"
+                title={output ? 'Runs the cleaned output in the console, so you can call its functions by name' : 'Run the pipeline first'}
+              >
+                load output
+              </button>
+            ) : (
+              <input
+                type="text"
+                placeholder={tab === 'log' ? 'filter log' : tab === 'ast' ? 'filter symbols / outline' : 'filter'}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                className="py-0.5! text-[11px]! w-48"
+              />
+            )}
+            <button onClick={tab === 'console' ? session.clear : onClear} className="btn btn-ghost py-0.5!">clear</button>
           </div>
         )}
       </div>
 
       {open && (
         <div
-          className={`flex min-h-0 flex-1 flex-col drawer-anim ${tab === 'ast' ? 'overflow-hidden' : 'overflow-y-auto'}`}
+          className={`flex min-h-0 flex-1 flex-col drawer-anim ${tab === 'ast' || tab === 'console' ? 'overflow-hidden' : 'overflow-y-auto'}`}
           style={{ background: 'var(--color-ink-0)' }}
         >
           {tab === 'log' && (
@@ -116,6 +150,7 @@ export function DrawerLog({ open, log, summary, renames, onToggle, onClear, onRe
               ))}
             </div>
           )}
+          {tab === 'console' && <ConsoleTab {...session} />}
         </div>
       )}
     </div>
