@@ -13,6 +13,7 @@
     {"id":9,"date":"2026-12-25","title":"Shaken Globe","difficulty":"medium","blurb":"Shake it as hard as you like. Every flake lands in exactly the same place."},
     {"id":10,"date":"2026-12-26","title":"Boxing Day","difficulty":"hard","blurb":"Four parcels, six layers of wrapping each, and somebody kept every receipt."},
     {"id":11,"date":"2026-12-27","title":"The 23:52 Sleeper","difficulty":"hard","blurb":"Two days after Christmas, the sleeper home is full. The conductor knows who belongs in every berth, so he would like a word with you."},
-    {"id":12,"date":"2026-12-28","title":"Burst Altitude","difficulty":"easy","blurb":"A weather balloon went up this morning, burst on schedule and drifted back to earth. The logbook is complete. The farmer has questions."}
+    {"id":12,"date":"2026-12-28","title":"Burst Altitude","difficulty":"easy","blurb":"A weather balloon went up this morning, burst on schedule and drifted back to earth. The logbook is complete. The farmer has questions."},
+    {"id":13,"date":"2026-12-29","title":"House Lights","difficulty":"easy","blurb":"The late show will not start without the projectionist's password. He chose it in 2006, and he has been sore about it ever since."}
   ]
 }
