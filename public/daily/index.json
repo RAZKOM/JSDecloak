@@ -15,6 +15,7 @@
     {"id":11,"date":"2026-12-27","title":"The 23:52 Sleeper","difficulty":"hard","blurb":"Two days after Christmas, the sleeper home is full. The conductor knows who belongs in every berth, so he would like a word with you."},
     {"id":12,"date":"2026-12-28","title":"Burst Altitude","difficulty":"easy","blurb":"A weather balloon went up this morning, burst on schedule and drifted back to earth. The logbook is complete. The farmer has questions."},
     {"id":13,"date":"2026-12-29","title":"House Lights","difficulty":"easy","blurb":"The late show will not start without the projectionist's password. He chose it in 2006, and he has been sore about it ever since."},
-    {"id":14,"date":"2026-12-30","title":"Final Splice","difficulty":"medium","blurb":"A cable ship has hauled up a broken line and mended it. Her crew want a passphrase before they lower it back into four thousand metres of sea."}
+    {"id":14,"date":"2026-12-30","title":"Final Splice","difficulty":"medium","blurb":"A cable ship has hauled up a broken line and mended it. Her crew want a passphrase before they lower it back into four thousand metres of sea."},
+    {"id":15,"date":"2026-12-31","title":"The Restless Typewriter","difficulty":"medium","blurb":"On 31 December the museum's oddest machine typed one line by itself. The page is gone, and the curator wants to know what it said before midnight."}
   ]
 }
