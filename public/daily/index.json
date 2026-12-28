@@ -16,6 +16,7 @@
     {"id":12,"date":"2026-12-28","title":"Burst Altitude","difficulty":"easy","blurb":"A weather balloon went up this morning, burst on schedule and drifted back to earth. The logbook is complete. The farmer has questions."},
     {"id":13,"date":"2026-12-29","title":"House Lights","difficulty":"easy","blurb":"The late show will not start without the projectionist's password. He chose it in 2006, and he has been sore about it ever since."},
     {"id":14,"date":"2026-12-30","title":"Final Splice","difficulty":"medium","blurb":"A cable ship has hauled up a broken line and mended it. Her crew want a passphrase before they lower it back into four thousand metres of sea."},
-    {"id":15,"date":"2026-12-31","title":"The Restless Typewriter","difficulty":"medium","blurb":"On 31 December the museum's oddest machine typed one line by itself. The page is gone, and the curator wants to know what it said before midnight."}
+    {"id":15,"date":"2026-12-31","title":"The Restless Typewriter","difficulty":"medium","blurb":"On 31 December the museum's oddest machine typed one line by itself. The page is gone, and the curator wants to know what it said before midnight."},
+    {"id":16,"date":"2027-01-01","title":"The Editor's Pen","difficulty":"medium","blurb":"The crossword editor is off for New Year's Day. Her desk holds a single clue, a list of numbers, and a low opinion of people who solve in pen."}
   ]
 }
