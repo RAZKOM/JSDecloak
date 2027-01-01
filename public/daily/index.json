@@ -20,6 +20,7 @@
     {"id":16,"date":"2027-01-01","title":"The Editor's Pen","difficulty":"medium","blurb":"The crossword editor is off for New Year's Day. Her desk holds a single clue, a list of numbers, and a low opinion of people who solve in pen."},
     {"id":17,"date":"2027-01-02","title":"Thunder Drum","difficulty":"hard","blurb":"The tenor needs his dagger before Saturday's matinee. The props mistress will hand it over to anyone who can recite what is written on its tag."},
     {"id":18,"date":"2027-01-03","title":"Closed Stacks","difficulty":"hard","blurb":"The library is shut on Sundays, but the basement porter is in. He will open the stacks for anyone who can quote the sign nobody obeys."},
-    {"id":19,"date":"2027-01-04","title":"Key Change","difficulty":"easy","blurb":"Monday night at the karaoke bar. The host will give the microphone to anyone who can say what always goes wrong after the first chorus."}
+    {"id":19,"date":"2027-01-04","title":"Key Change","difficulty":"easy","blurb":"Monday night at the karaoke bar. The host will give the microphone to anyone who can say what always goes wrong after the first chorus."},
+    {"id":20,"date":"2027-01-05","title":"One-Handed Blues","difficulty":"easy","blurb":"After closing, a pianist taped one last tune with his left hand. Nobody behind the bar will lock up until you can say what his right hand was doing."}
   ]
 }
